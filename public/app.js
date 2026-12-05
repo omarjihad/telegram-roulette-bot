@@ -504,7 +504,9 @@
       const box = form('storeBox');
       const [pn, sv, od] = await Promise.all([api('admin/store/panel'), api('admin/store/services'), api('admin/store/orders')]);
       box.innerHTML = `
-        <div class="card balance-bar"><span>رصيد اللوحة</span><b>${pn.error ? '⚠️ ' + esc(pn.error) : esc(pn.balance) + ' ' + esc(pn.currency)}</b></div>
+        ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : `<div class="card balance-bar"><span>رصيد اللوحة</span><b>${esc(pn.balance)} ${esc(pn.currency)}</b></div>`}
+        <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب خدمات تيليجرام تلقائياً</button>
+        <p class="muted" style="margin:0">يختار أرخص خدمة من كل نوع (أعضاء، مشاهدات، تفاعلات، تعزيزات…). إنت بس حط السعر بالنقاط وتشتغل.</p>
         <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
           <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
         <div id="searchBox"></div>
@@ -521,8 +523,9 @@
           <button class="btn btn-primary">✅ أضف للمتجر</button>
         </form>
         <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
-        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · رقم ${v.providerServiceId}${v.providerRate ? ` · كلفتك $${v.providerRate}/1000` : ''}${v.active ? '' : ' · ⛔ موقوفة'}</small></span>
-          <span class="task-btns"><input class="mini" type="number" step="0.001" value="${v.price}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
+        ${sv.services.length ? '<p class="muted" style="margin:0">اكتب سعر كل خدمة بالنقاط لكل 1000 بالمربع، وتنحفظ وتشتغل لحالها.</p>' : ''}
+        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
+          <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
         ${od.orders.map((o) => `<div class="row"><span><bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.error ? ' · ' + esc(o.error) : ''}</small></span><span>${stOrder[o.status] || o.status}</span></div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
       const fSvc = form('fSvc');
@@ -544,7 +547,13 @@
       fSvc.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/store/add', vals(fSvc)); toast('✅ انضافت للمتجر'); drawStore(); }); };
       box.querySelectorAll('[data-sv]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/update', { id: b.dataset.sv, active: b.dataset.a === '1' }); drawStore(); })));
       box.querySelectorAll('[data-sdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/delete', { id: b.dataset.sdel }); drawStore(); })));
-      box.querySelectorAll('[data-price]').forEach((inp) => (inp.onchange = () => busy(null, async () => { await api('admin/store/update', { id: inp.dataset.price, price: inp.value }); toast('💾 انحفظ السعر'); })));
+      box.querySelectorAll('[data-price]').forEach((inp) => (inp.onchange = () => busy(null, async () => { await api('admin/store/update', { id: inp.dataset.price, price: inp.value }); toast('💾 انحفظ السعر'); drawStore(); })));
+      const af = form('autoFill');
+      if (af) af.onclick = () => busy(af, async () => {
+        const r = await api('admin/store/autofill');
+        toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة، حط أسعارها` : 'ماكو خدمات جديدة تنضاف');
+        drawStore();
+      });
     };
     form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
     const fTask = form('fTask');

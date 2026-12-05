@@ -9,9 +9,10 @@ const ACTIVE = ['pending', 'processing'];
 
 // ---------- SMM panel (API v2)
 export async function panel(env, action, params = {}) {
-  if (!env.SMM_API_KEY) throw new ApiError('مفتاح لوحة التمويل (SMM_API_KEY) مو مضبوط', 503, 'NO_PANEL');
-  const url = env.SMM_API_URL || 'https://smm8.com/api/v2';
-  const body = new URLSearchParams({ key: env.SMM_API_KEY, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
+  const key = String(env.SMM_API_KEY || '').trim();
+  if (!key) throw new ApiError('البوت ما يشوف SMM_API_KEY: ضيفه بالـ Worker من Settings ← Variables and Secrets (مو Build variables) كـ Secret، واضغط Deploy', 503, 'NO_PANEL');
+  const url = String(env.SMM_API_URL || 'https://smm8.com/api/v2').trim();
+  const body = new URLSearchParams({ key, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
   let r, data;
   try {
     r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
@@ -116,6 +117,51 @@ export async function handleStore(x, path, body, user, s) {
   }
 }
 
+
+// Groups the panel's Telegram services into the kinds the store sells, cheapest first.
+const AUTO = [
+  { key: 'members', cat: 'أعضاء', name: 'أعضاء قناة أو كروب', test: (n) => /member|subscriber/.test(n) && !/premium|online|target|country|bot ?start|ai /.test(n) },
+  { key: 'members_refill', cat: 'أعضاء', name: 'أعضاء ثابتين (مع تعويض)', test: (n, v) => /member|subscriber/.test(n) && !/premium|online|target|country|bot ?start/.test(n) && (v.refill || /refill|no ?drop|non ?drop|zero ?drop/.test(n)) },
+  { key: 'premium', cat: 'أعضاء', name: 'أعضاء بريميوم ⭐', test: (n) => /premium/.test(n) && /member|subscriber/.test(n) && !/target|country|keyword|search/.test(n) },
+  { key: 'views', cat: 'مشاهدات', name: 'مشاهدات منشور', test: (n) => /view/.test(n) && !/story|auto|future|last ?\d{2,}|multi|reaction|ads/.test(n) },
+  { key: 'views_last', cat: 'مشاهدات', name: 'مشاهدات لآخر المنشورات', test: (n) => /view/.test(n) && /last ?\d{1,3}/.test(n) && !/last ?1\b/.test(n) && !/story|auto|future/.test(n) },
+  { key: 'reactions', cat: 'تفاعلات', name: 'تفاعلات عشوائية', test: (n) => /reaction/.test(n) && !/premium|negative|custom/.test(n) },
+  { key: 'reactions_premium', cat: 'تفاعلات', name: 'تفاعلات بريميوم', test: (n) => /reaction/.test(n) && /premium/.test(n) && !/negative/.test(n) },
+  { key: 'shares', cat: 'تحويلات', name: 'تحويلات (مشاركة المنشور)', test: (n) => /share|forward/.test(n) && !/story/.test(n) },
+  { key: 'comments', cat: 'تعليقات', name: 'تعليقات عشوائية', test: (n) => /comment/.test(n) && !/custom/.test(n) },
+  { key: 'boost', cat: 'تعزيزات', name: 'تعزيزات قناة (فتح الستوري)', test: (n) => /boost/.test(n) && !/private/.test(n) },
+  { key: 'votes', cat: 'تصويت', name: 'تصويت على استفتاء', test: (n) => /vote|poll/.test(n) },
+  { key: 'story', cat: 'ستوري', name: 'مشاهدات ستوري', test: (n) => /story/.test(n) && /view/.test(n) },
+  { key: 'botstart', cat: 'بوتات', name: 'ستارت للبوت', test: (n) => /bot ?start|start ?bot/.test(n) && !/premium|mini ?app/.test(n) },
+];
+
+async function autofill({ env, c }) {
+  const list = await panel(env, 'services');
+  if (!Array.isArray(list)) throw new ApiError('اللوحة رجعت خطأ: ' + (list && list.error ? list.error : 'غير معروف'), 502);
+  const tgList = list.filter((v) => {
+    const n = `${v.name} ${v.category}`.toLowerCase();
+    const type = String(v.type || 'Default').toLowerCase();
+    return /telegram|\btg\b|تيليجرام|تلگرام/.test(n) && (type === 'default' || type === '') && Number(v.rate) > 0;
+  });
+  const have = new Set((await c.services.find({ autoKey: { $ne: null } }).project({ autoKey: 1 }).toArray()).map((v) => v.autoKey));
+  const t = new Date();
+  const added = [];
+  for (const g of AUTO) {
+    if (have.has(g.key)) continue;
+    const best = tgList
+      .filter((v) => g.test(`${v.name} ${v.category}`.toLowerCase(), v))
+      .sort((a, b) => Number(a.rate) - Number(b.rate))[0];
+    if (!best) continue;
+    await c.services.insertOne({
+      autoKey: g.key, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
+      name: g.name, category: g.cat, desc: '', pointsPer1000: 0, min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
+      providerRate: Number(best.rate), telegramOnly: true, active: false, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
+    });
+    added.push(g.name);
+  }
+  return { added, scanned: tgList.length };
+}
+
 // ---------- admin side
 export async function handleStoreAdmin(x, path, body) {
   const { env, c } = x;
@@ -125,6 +171,8 @@ export async function handleStoreAdmin(x, path, body) {
       const bal = await panel(env, 'balance').catch((e) => ({ error: e.message }));
       return { balance: bal.balance ?? null, currency: bal.currency || 'USD', error: bal.error || null, url: env.SMM_API_URL || 'https://smm8.com/api/v2' };
     }
+    case 'store/autofill':
+      return autofill(x);
     case 'store/search': {
       // The panel's catalogue is big; return only the matches.
       const q = String(body.q || '').trim().toLowerCase();
@@ -143,7 +191,7 @@ export async function handleStoreAdmin(x, path, body) {
     }
     case 'store/services': {
       const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
-      return { services: list.map((v) => ({ ...serviceView(v), active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate })) };
+      return { services: list.map((v) => ({ ...serviceView(v), active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate, providerName: v.providerName || null })) };
     }
     case 'store/add': {
       const providerServiceId = Number(body.providerServiceId);
@@ -168,6 +216,12 @@ export async function handleStoreAdmin(x, path, body) {
         const p = round3(Number(body.price));
         if (!(p > 0)) throw new ApiError('السعر لازم يكون أكبر من صفر', 422);
         $set.pointsPer1000 = p;
+        const cur = await c.services.findOne({ _id: oid(body.id) });
+        if (cur && !(cur.pointsPer1000 > 0)) $set.active = true; // first price → goes on sale
+      }
+      if ($set.active === true && body.price === undefined) {
+        const cur = await c.services.findOne({ _id: oid(body.id) });
+        if (cur && !(cur.pointsPer1000 > 0)) throw new ApiError('حط سعر الخدمة أولاً', 422);
       }
       await c.services.updateOne({ _id: oid(body.id) }, { $set });
       return { ok: true };
