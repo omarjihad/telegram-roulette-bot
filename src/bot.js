@@ -1,0 +1,74 @@
+// Telegram webhook: /start, invites and join/leave events.
+import { displayName, getSettings, upsertUser } from './db.js';
+import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
+import { escapeHtml, sendMessage, tg } from './tg.js';
+
+export async function webhookSecret(env) {
+  if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('wh:' + env.BOT_TOKEN));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}
+
+function openButton(appUrl, text = '🚀 فتح البوت') {
+  return { reply_markup: { inline_keyboard: [[{ text, web_app: { url: appUrl } }]] } };
+}
+
+const IN = new Set(['creator', 'administrator', 'member', 'restricted']);
+
+export async function handleUpdate(env, update, appUrl) {
+  const db = env.DB;
+
+  if (update.message?.chat?.type === 'private' && update.message.from) {
+    const msg = update.message;
+    const text = msg.text || '';
+    const { user, isNew } = await upsertUser(db, msg.from);
+    if (text.startsWith('/start')) {
+      const payload = text.split(/\s+/)[1] || '';
+      await registerReferral(db, user, parseRefToken(payload), isNew);
+    }
+    if (user.is_banned) return sendMessage(env, msg.chat.id, '🚫 أنت محظور من استخدام هذا البوت.');
+    const s = await getSettings(db);
+    if (s.maintenance === '1' && Number(env.OWNER_ID) !== user.id) {
+      return sendMessage(env, msg.chat.id, '🔧 البوت بالصيانة حالياً، ارجع بعد شوية.');
+    }
+    return sendMessage(env, msg.chat.id,
+      `أهلاً <b>${escapeHtml(displayName(user))}</b> 👋\n\n` +
+      '🎯 سوِّ المهام واجمع نقاط\n🔥 ادخل كل يوم واستلم جائزتك\n👥 ادعُ أصدقاءك وخذ نقاط عن كل واحد\n\n' +
+      '🚀 وقريباً تكدر تموّل قناتك بنقاطك!',
+      openButton(appUrl));
+  }
+
+  // The user blocked / unblocked the bot.
+  if (update.my_chat_member?.chat?.type === 'private') {
+    const m = update.my_chat_member;
+    const blocked = m.new_chat_member.status === 'kicked';
+    await db.prepare('UPDATE users SET bot_blocked = ? WHERE id = ?').bind(blocked ? 1 : 0, m.from.id).run();
+    if (blocked) await revokeReferral(env, m.from.id);
+    return;
+  }
+
+  // Someone left a channel/group where the bot is admin.
+  if (update.chat_member) {
+    const m = update.chat_member;
+    const was = IN.has(m.old_chat_member.status) && (m.old_chat_member.status !== 'restricted' || m.old_chat_member.is_member);
+    const now = IN.has(m.new_chat_member.status) && (m.new_chat_member.status !== 'restricted' || m.new_chat_member.is_member);
+    if (was && !now) await onChatLeave(env, m.chat, m.new_chat_member.user.id);
+    return;
+  }
+}
+
+/** Points the bot at this worker and sets the menu button. Opened once from the browser. */
+export async function setupBot(env, origin) {
+  const appUrl = env.APP_URL || origin + '/';
+  const results = {};
+  results.webhook = await tg(env, 'setWebhook', {
+    url: origin + '/tg',
+    secret_token: await webhookSecret(env),
+    allowed_updates: ['message', 'my_chat_member', 'chat_member'],
+    drop_pending_updates: false,
+  });
+  results.menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'فتح البوت', web_app: { url: appUrl } } });
+  results.commands = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'تشغيل البوت' }] });
+  results.me = await tg(env, 'getMe');
+  return results;
+}

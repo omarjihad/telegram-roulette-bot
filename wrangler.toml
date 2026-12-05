@@ -1,0 +1,35 @@
+# MF bot (points, tasks, invites) — runs fully on Cloudflare: Worker + D1 + static Mini App.
+name = "mf-funding"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# Deploys keep the variables set in the dashboard.
+keep_vars = true
+
+# The Mini App files (HTML/CSS/JS). Anything that isn't a file goes to the Worker.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Create the database once (dashboard: Storage & Databases → D1 → Create, name it mf-funding),
+# then paste its ID here. The tables are created automatically on the first request.
+[[d1_databases]]
+binding = "DB"
+database_name = "mf-funding"
+database_id = "PUT-YOUR-D1-DATABASE-ID-HERE"
+
+# Sends broadcasts a little every minute.
+[triggers]
+crons = ["* * * * *"]
+
+# Variables live in the dashboard (Settings → Variables and Secrets).
+
+# Plain variables:
+#   OWNER_ID        your Telegram id (owner: full admin + data import)
+#   BOT_USERNAME    bot username without @, used for invite links
+#   APP_SHORT_NAME  Mini App short name from BotFather (keeps old t.me/<bot>/<name>?startapp=… links). Empty if none.
+#   APP_URL         the worker address with a trailing slash, e.g. https://mf-funding.<you>.workers.dev/
+#   BROADCAST_BATCH optional, messages per minute (default 40; raise on a paid plan)
+# Secrets (type "Secret"):
+#   BOT_TOKEN            the same bot token as the old bot (keeps all members)
+#   SETUP_KEY            any long password; open https://<worker>/setup?key=<SETUP_KEY> once
+#   ADSGRAM_REWARD_KEY   optional; Adsgram reward URL: https://<worker>/api/adsgram/reward?userid=[userId]&key=<ADSGRAM_REWARD_KEY>

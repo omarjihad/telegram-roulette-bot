@@ -1,0 +1,485 @@
+// MF Mini App — plain JS, no framework, so it opens fast on any phone.
+(() => {
+  'use strict';
+  const TG = window.Telegram && window.Telegram.WebApp;
+  const initData = (TG && TG.initData) || new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
+  const $page = document.getElementById('page');
+  const $nav = document.getElementById('nav');
+  const $toast = document.getElementById('toast');
+
+  let me = null;
+  let tab = new URLSearchParams(location.search).get('tab') || 'home';
+  let timers = [];
+
+  // ---------- helpers
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
+  const haptic = (t = 'light') => { try { TG.HapticFeedback.impactOccurred(t); } catch (_) {} };
+  const notify = (t) => { try { TG.HapticFeedback.notificationOccurred(t); } catch (_) {} };
+
+  function toast(msg, err) {
+    $toast.textContent = msg;
+    $toast.className = 'toast' + (err ? ' err' : '');
+    $toast.hidden = false;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => ($toast.hidden = true), 2600);
+  }
+
+  async function api(path, body = {}) {
+    const r = await fetch('/api/' + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-init-data': initData },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({ ok: false, message: 'صار خطأ بالاتصال' }));
+    if (!data.ok) {
+      const e = new Error(data.message || 'صار خطأ'); e.code = data.code; throw e;
+    }
+    return data;
+  }
+
+  function openLink(url) {
+    if (!url) return;
+    if (TG && /^https:\/\/t\.me\//i.test(url)) TG.openTelegramLink(url);
+    else if (TG) TG.openLink(url);
+    else window.open(url, '_blank');
+  }
+
+  function timeLeft(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+    return [h, m, x].map((v) => String(v).padStart(2, '0')).join(':');
+  }
+  function ago(t) {
+    const d = Math.floor((Date.now() - t) / 60000);
+    if (d < 1) return 'هسه';
+    if (d < 60) return `قبل ${d} دقيقة`;
+    if (d < 1440) return `قبل ${Math.floor(d / 60)} ساعة`;
+    return new Date(t).toLocaleDateString('ar-IQ');
+  }
+  const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
+  const render = (html) => { clearTimers(); $page.innerHTML = `<div class="page-enter" style="display:contents">${html}</div>`; window.scrollTo(0, 0); };
+
+  // ---------- nav (lucide-style icons, inline)
+  const ICONS = {
+    home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    tasks: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    refs: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    history: '<path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4"/><path d="M19 17V5a2 2 0 0 0-2-2H4M15 8h-5M15 12h-5"/>',
+    admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  };
+  function drawNav() {
+    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['refs', 'إحالاتي'], ['history', 'السجل']];
+    if (me && me.isAdmin) items.push(['admin', 'الإدارة']);
+    $nav.innerHTML = items.map(([k, l]) => `<button class="nav-item ${tab === k ? 'active' : ''}" data-tab="${k}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg><span>${l}</span></button>`).join('');
+    $nav.hidden = false;
+  }
+  $nav.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (!b) return;
+    haptic();
+    go(b.dataset.tab);
+  });
+
+  function go(t) {
+    tab = t;
+    drawNav();
+    ({ home: pageHome, tasks: pageTasks, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
+  }
+
+  // ---------- boot + gates
+  async function boot() {
+    if (TG) { TG.ready(); TG.expand(); try { TG.setHeaderColor('#0f172a'); TG.setBackgroundColor('#0f172a'); } catch (_) {} }
+    if (!initData) return render(`<div class="gate"><div class="big">📱</div><h2>افتح البوت من تيليجرام</h2><p class="muted">هذا التطبيق يشتغل داخل تيليجرام فقط.</p></div>`);
+    try {
+      const data = await api('me');
+      if (data.gate) return showGate(data.gate);
+      me = data;
+      go(tab === 'admin' && !me.isAdmin ? 'home' : tab);
+    } catch (e) {
+      render(`<div class="gate"><div class="big">⚠️</div><h2>${esc(e.message)}</h2><button class="btn btn-primary" id="retry">إعادة المحاولة</button></div>`);
+      document.getElementById('retry').onclick = boot;
+    }
+  }
+
+  function showGate(g) {
+    $nav.hidden = true;
+    if (g.type === 'banned') return render(`<div class="gate"><div class="big">🚫</div><h2>حسابك محظور</h2>${g.reason ? `<p class="muted">${esc(g.reason)}</p>` : ''}</div>`);
+    if (g.type === 'maintenance') return render(`<div class="gate"><div class="big">🔧</div><h2>البوت بالصيانة</h2><p class="muted">ارجع بعد شوية، نشتغل على تحديث 🔥</p></div>`);
+    if (g.type === 'captcha') return drawCaptcha(g.captcha);
+    if (g.type === 'forced') {
+      render(`<div class="gate"><div class="big">📢</div><h2>اشترك بالقنوات أولاً</h2><p class="muted">حتى تكدر تستخدم البوت لازم تشترك بهاي القنوات:</p>
+        ${g.chats.map((c, i) => `<button class="btn btn-secondary" data-i="${i}">📢 ${esc(c.title)}</button>`).join('')}
+        <button class="btn btn-primary" id="check">✅ اشتركت، تحقق</button></div>`);
+      $page.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => openLink(g.chats[b.dataset.i].url)));
+      document.getElementById('check').onclick = async (ev) => {
+        ev.target.disabled = true;
+        try {
+          const r = await api('forced/check');
+          if (r.ok) { notify('success'); boot(); } else { notify('error'); toast('بعدك ما مشترك بكل القنوات', true); showGate({ type: 'forced', chats: r.chats }); }
+        } catch (e) { toast(e.message, true); ev.target.disabled = false; }
+      };
+    }
+  }
+
+  function drawCaptcha(c) {
+    render(`<div class="gate"><div class="big">🤖</div><h2>تأكيد إنك إنسان</h2><p class="muted" style="font-size:17px;font-weight:800;color:#fff">${esc(c.question)}</p>
+      <div class="captcha-grid">${c.options.map((o, i) => `<button data-a="${i}">${o}</button>`).join('')}</div></div>`);
+    $page.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+      haptic();
+      try {
+        const r = await api('captcha', { answer: Number(b.dataset.a) });
+        if (r.ok) { notify('success'); boot(); } else { notify('error'); toast('غلط، جرّب مرة ثانية', true); drawCaptcha(r.captcha); }
+      } catch (e) { toast(e.message, true); }
+    }));
+  }
+
+  async function refreshMe() {
+    try { const d = await api('me'); if (!d.gate) me = d; } catch (_) {}
+  }
+
+  // ---------- home
+  function pageHome() {
+    const u = me.user, d = me.daily;
+    const initial = esc((u.firstName || u.username || '؟').charAt(0).toUpperCase());
+    const streak = d.rewards.map((r, i) => {
+      const n = i + 1;
+      const cls = d.canClaim ? (n < d.day ? 'done' : n === d.day ? 'now' : '') : (n <= d.day ? 'done' : '');
+      return `<i class="${cls}">${fmt(r)}</i>`;
+    }).join('');
+    render(`
+      <div class="top-row">
+        <div class="brand"><div class="brand-mark">🚀</div><div>
+          <div class="brand-title">تمويل <span class="brand-mf">MF</span></div>
+          <div class="brand-sub">اجمع نقاط وموّل قناتك</div></div></div>
+        ${me.newsChannel ? `<a class="chip" id="news">📢 قناتنا</a>` : ''}
+      </div>
+
+      <section class="profile-card">
+        <div class="profile">
+          ${u.photo ? `<img class="avatar" src="${esc(u.photo)}" alt="" onerror="this.outerHTML='<div class=avatar>${initial}</div>'">` : `<div class="avatar">${initial}</div>`}
+          <div class="profile-copy"><small>مرحباً بك 👋</small><strong><bdi>${esc(u.name)}</bdi></strong><span>ID: ${u.id}</span></div>
+        </div>
+        <div class="stats">
+          <button class="stat stat-wide" data-go="history"><span class="stat-icon">💰</span><span class="stat-copy"><span>رصيد نقاطك</span><strong>${fmt(u.points)}</strong></span><span class="arrow">←</span></button>
+          <button class="stat" data-go="tasks"><span class="stat-icon">🎯</span><span class="stat-copy"><span>مهام منجزة</span><strong>${me.stats.tasks}</strong></span></button>
+          <button class="stat" data-go="refs"><span class="stat-icon">👥</span><span class="stat-copy"><span>دعواتك</span><strong>${me.stats.refs}</strong></span></button>
+        </div>
+      </section>
+
+      <section class="hero-card">
+        <div class="hero-art">🔥</div>
+        <div class="hero-body">
+          <span class="label">الدخول اليومي · اليوم ${d.day || 1} من ${d.rewards.length}</span>
+          <h2>${d.canClaim ? `جائزتك جاهزة: ${fmt(d.rewards[(d.day || 1) - 1])} نقطة` : 'استلمت جائزة اليوم ✅'}</h2>
+          <div class="streak">${streak}</div>
+          ${d.canClaim ? `<button class="btn btn-primary" id="claimDaily">🎁 استلم الجائزة</button>` : `<span class="countdown" id="dailyCd">⏳ الجائزة الجاية بعد ${timeLeft(d.nextAt - Date.now())}</span>`}
+        </div>
+      </section>
+
+      <div class="tiles">
+        <button class="art-tile" data-go="tasks"><span class="art-bg" style="background-image:url(/art/tasks.svg)"></span><span class="art-shade"></span>
+          <span class="ico">🎯</span><strong>المهام</strong><small>اشترك واكسب نقاط</small></button>
+        <button class="art-tile" data-go="refs"><span class="art-bg" style="background-image:url(/art/referrals.svg)"></span><span class="art-shade"></span>
+          <span class="ico">👥</span><strong>ادعُ أصدقاءك</strong><small>نقاط عن كل صديق</small></button>
+      </div>
+
+      <button class="art-card soon-card" id="soon">
+        <span class="label">🚀 تمويل القنوات</span>
+        <strong>موّل قناتك بنقاطك</strong>
+        <span class="sub">أعضاء، تفاعلات وتعزيزات لقناتك</span>
+        <span class="pill">قريباً</span><span class="big">📈</span>
+      </button>
+
+      <button class="art-card" data-go="history"><span class="art-bg" style="background-image:url(/art/inventory.svg)"></span><span class="art-shade"></span>
+        <span class="label">📜 السجل</span><strong>كل حركات نقاطك</strong><span class="sub">شنو ربحت ومنين</span></button>
+    `);
+    $page.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { haptic(); go(b.dataset.go); }));
+    document.getElementById('soon').onclick = () => toast('🔜 قريباً! جمّع نقاطك من هسه 🔥');
+    const news = document.getElementById('news');
+    if (news) news.onclick = () => openLink('https://t.me/' + me.newsChannel.replace(/^@/, ''));
+    const cb = document.getElementById('claimDaily');
+    if (cb) cb.onclick = async () => {
+      cb.disabled = true;
+      try {
+        const r = await api('daily/claim');
+        notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
+        await refreshMe(); pageHome();
+      } catch (e) { toast(e.message, true); cb.disabled = false; }
+    };
+    const cd = document.getElementById('dailyCd');
+    if (cd) timers.push(setInterval(() => {
+      const left = d.nextAt - Date.now();
+      if (left <= 0) { refreshMe().then(pageHome); return; }
+      cd.textContent = `⏳ الجائزة الجاية بعد ${timeLeft(left)}`;
+    }, 1000));
+  }
+
+  // ---------- tasks
+  const started = {};
+  async function pageTasks() {
+    render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p><div class="loader"><span></span></div>`);
+    let data;
+    try { data = await api('tasks'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'tasks') return;
+    const ad = data.ads;
+    const adHtml = ad.blockId && ad.limit > 0 ? `
+      <div class="task"><div class="task-ico ad">📺</div><div class="task-main"><strong>شاهد إعلان</strong>
+        <span class="reward">+${fmt(ad.reward)} نقطة</span> <span class="muted">· باقي ${ad.left} من ${ad.limit} اليوم</span></div>
+        <div class="task-btns"><button class="btn btn-primary btn-sm" id="adBtn" ${ad.left ? '' : 'disabled'}>شاهد</button></div></div>` : '';
+    const list = data.tasks.map((t) => {
+      const ico = t.type === 'link' ? '🔗' : t.type === 'folder' ? '📁' : '📢';
+      const go = t.type === 'link' ? 'افتح' : t.type === 'folder' ? 'أضف' : 'اشترك';
+      return `<div class="task ${t.done ? 'done' : ''}" data-id="${t.id}">
+        <div class="task-ico ${t.type === 'link' ? 'link' : ''}">${ico}</div>
+        <div class="task-main"><strong>${esc(t.title)}</strong><span class="reward">+${fmt(t.reward)} نقطة</span></div>
+        <div class="task-btns">${t.done ? '<span class="ok-mark">✅ تم</span>' : `
+          <button class="btn btn-secondary btn-sm" data-open="${t.id}">${go}</button>
+          <button class="btn btn-primary btn-sm" data-claim="${t.id}">${t.type === 'link' ? 'استلم' : 'تحقق'}</button>`}</div></div>`;
+    }).join('');
+    render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p>
+      ${adHtml}${list || (adHtml ? '' : '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>')}
+      ${data.tasks.length ? '<p class="muted" style="text-align:center">⚠️ إذا غادرت القناة بعد ما تاخذ النقاط، تنخصم منك.</p>' : ''}`);
+
+    const byId = Object.fromEntries(data.tasks.map((t) => [t.id, t]));
+    $page.querySelectorAll('[data-open]').forEach((b) => (b.onclick = async () => {
+      const t = byId[b.dataset.open];
+      haptic();
+      openLink(t.url);
+      if (t.type === 'link') { started[t.id] = Date.now(); api('tasks/start', { id: t.id }).catch(() => {}); }
+    }));
+    $page.querySelectorAll('[data-claim]').forEach((b) => (b.onclick = async () => {
+      const t = byId[b.dataset.claim];
+      if (t.type === 'link' && !started[t.id]) { toast('افتح الرابط أولاً', true); return; }
+      b.disabled = true;
+      try {
+        const r = await api('tasks/claim', { id: t.id });
+        notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
+        refreshMe(); pageTasks();
+      } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
+    }));
+    const adBtn = document.getElementById('adBtn');
+    if (adBtn) adBtn.onclick = () => showAd(ad, adBtn);
+  }
+
+  function loadScript(src) {
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  }
+  async function showAd(ad, btn) {
+    btn.disabled = true;
+    try {
+      if (!window.Adsgram) await loadScript('https://sad.adsgram.ai/js/sad.min.js');
+      const ctl = window.Adsgram.init({ blockId: String(ad.blockId) });
+      const res = await ctl.show();
+      if (res && res.done) {
+        const before = me.user.points;
+        const r = await api('ads/claim');
+        if (r.viaCallback) {
+          // Adsgram tells our server directly; give it a moment.
+          await new Promise((s) => setTimeout(s, 2500));
+          await refreshMe();
+          toast(me.user.points > before ? `🎉 انضافت ${fmt(me.user.points - before)} نقطة` : 'تم! النقاط توصل خلال ثواني');
+        } else { notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`); }
+      }
+    } catch (e) {
+      toast(e && e.message ? e.message : 'ماكو إعلان هسه، جرّب بعدين', true);
+    }
+    pageTasks();
+  }
+
+  // ---------- referrals
+  async function pageRefs() {
+    render(`<h1 class="page-title">👥 إحالاتي</h1><div class="loader"><span></span></div>`);
+    let r;
+    try { r = await api('referrals'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'refs') return;
+    const st = { qualified: 'محسوبة', pending: 'بالانتظار', revoked: 'ملغية', rejected: 'مرفوضة' };
+    render(`<h1 class="page-title">👥 إحالاتي</h1>
+      <p class="page-sub">عن كل صديق يدخل من رابطك ويكمل الاشتراك تاخذ <b style="color:var(--accent-glow)">${fmt(r.reward)}</b> نقطة.</p>
+      <div class="card"><h3>🔗 رابط دعوتك</h3>
+        ${r.link ? `<div class="link-box"><span style="flex:1">${esc(r.link)}</span></div>
+        <div class="two" style="margin-top:10px"><button class="btn btn-secondary" id="copy">📋 نسخ</button><button class="btn btn-primary" id="share">📤 مشاركة</button></div>`
+        : '<p class="muted">الرابط مو جاهز بعد (لازم المشرف يضبط BOT_USERNAME).</p>'}
+      </div>
+      <div class="grid3">
+        <div class="num"><strong>${r.qualified}</strong><span>محسوبة</span></div>
+        <div class="num"><strong>${r.pending}</strong><span>بالانتظار</span></div>
+        <div class="num"><strong>${fmt(r.earned)}</strong><span>نقاط ربحتها</span></div>
+      </div>
+      <div class="card"><h3>🏆 أكثر الداعين</h3>
+        ${r.top.length ? r.top.map((t, i) => `<div class="row ${t.me ? 'me' : ''}"><span><span class="rank">${i + 1}</span><bdi>${esc(t.name)}</bdi></span><b>${t.n}</b></div>`).join('') : '<p class="muted">بعد ماكو أحد، كون الأول 🔥</p>'}
+      </div>
+      <div class="card"><h3>🕒 آخر دعواتك</h3>
+        ${r.recent.length ? r.recent.map((x) => `<div class="row"><span><bdi>${esc(x.name)}</bdi><small>${ago(x.at)}</small></span><span class="badge ${x.status}">${st[x.status] || x.status}</span></div>`).join('') : '<p class="muted">لسه ما دعيت أحد.</p>'}
+      </div>`);
+    const copy = document.getElementById('copy');
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(r.link); toast('✅ انسخ الرابط'); }
+      catch (_) { const t = document.createElement('textarea'); t.value = r.link; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('✅ انسخ الرابط'); }
+    };
+    const share = document.getElementById('share');
+    if (share) share.onclick = () => openLink(`https://t.me/share/url?url=${encodeURIComponent(r.link)}&text=${encodeURIComponent('🚀 تعال اجمع نقاط وموّل قناتك ببلاش!')}`);
+  }
+
+  // ---------- history
+  async function pageHistory() {
+    render(`<h1 class="page-title">📜 السجل</h1><div class="loader"><span></span></div>`);
+    let r;
+    try { r = await api('history'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'history') return;
+    render(`<h1 class="page-title">📜 السجل</h1>
+      <div class="card"><div class="row"><span>رصيدك الحالي</span><b style="color:var(--accent-glow);font-size:20px">${fmt(me.user.points)}</b></div></div>
+      <div class="card">${r.items.length ? r.items.map((i) => `<div class="row"><span>${esc(i.reason)}<small>${ago(i.created_at)}</small></span>
+        <span class="${i.amount >= 0 ? 'plus' : 'minus'}">${i.amount >= 0 ? '+' : ''}${fmt(i.amount)}</span></div>`).join('') : '<div class="empty"><b>📭</b>ماكو حركات بعد</div>'}</div>`);
+  }
+
+  // ---------- admin
+  async function pageAdmin() {
+    render(`<h1 class="page-title">⚙️ الإدارة</h1><div class="loader"><span></span></div>`);
+    let stats, tasks, forced, settings, bc;
+    try {
+      [stats, tasks, forced, settings, bc] = await Promise.all([api('admin/stats'), api('admin/tasks/list'), api('admin/forced/list'), api('admin/settings/get'), api('admin/broadcast/status')]);
+    } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'admin') return;
+    const s = settings.settings;
+    const owner = stats.role === 'owner';
+    const typeName = { channel: '📢 قناة/كروب', folder: '📁 مجلد', link: '🔗 رابط' };
+    render(`<h1 class="page-title">⚙️ الإدارة</h1>
+      <div class="kv">
+        <div class="num"><strong>${stats.users}</strong><span>المستخدمين</span></div>
+        <div class="num"><strong>${stats.new24 || 0}</strong><span>جدد 24س</span></div>
+        <div class="num"><strong>${stats.active24 || 0}</strong><span>نشطين 24س</span></div>
+        <div class="num"><strong>${fmt(stats.points)}</strong><span>مجموع النقاط</span></div>
+        <div class="num"><strong>${stats.refs}</strong><span>دعوات</span></div>
+        <div class="num"><strong>${stats.blocked || 0}</strong><span>حاظرين</span></div>
+      </div>
+
+      <details class="card" open><summary>🎯 المهام (${tasks.tasks.length})</summary><div class="inner">
+        <form id="fTask" class="inner" style="padding:0">
+          <label class="field">النوع<select name="type"><option value="channel">اشتراك بقناة/كروب</option><option value="folder">إضافة مجلد</option><option value="link">زيارة رابط</option></select></label>
+          <label class="field" data-for="chat">القناة (@username أو -100…) — البوت لازم يكون أدمن<input name="chat" placeholder="@channel"></label>
+          <label class="field">الرابط (اختياري للقنوات العامة)<input name="url" placeholder="https://t.me/..."></label>
+          <div class="two"><label class="field">العنوان<input name="title" placeholder="تلقائي من القناة"></label>
+          <label class="field">النقاط<input name="reward" type="number" step="0.001" value="1"></label></div>
+          <button class="btn btn-primary">➕ إضافة مهمة</button>
+        </form>
+        ${tasks.tasks.map((t) => `<div class="row"><span><bdi>${esc(t.title)}</bdi><small>${typeName[t.type] || t.type} · ${fmt(t.reward)} نقطة · أنجزها ${t.done}${t.active ? '' : ' · ⛔ موقوفة'}</small></span>
+          <span class="task-btns"><button class="btn btn-secondary btn-sm" data-tog="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? 'إيقاف' : 'تشغيل'}</button>
+          <button class="btn btn-danger btn-sm" data-del="${t.id}">حذف</button></span></div>`).join('')}
+      </div></details>
+
+      <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
+        <form id="fForced" class="two"><label class="field">القناة<input name="chat" placeholder="@channel"></label><label class="field">رابط (للخاصة)<input name="url"></label>
+          <button class="btn btn-primary" style="grid-column:1/-1">➕ إضافة</button></form>
+        ${forced.chats.map((c) => `<div class="row"><span><bdi>${esc(c.title || c.chat_id)}</bdi><small>${esc(c.chat_id)}</small></span><button class="btn btn-danger btn-sm" data-fdel="${esc(c.chat_id)}">🗑</button></div>`).join('') || '<p class="muted">ماكو قنوات إجبارية.</p>'}
+      </div></details>
+
+      <details class="card"><summary>👤 المستخدمين</summary><div class="inner">
+        <form id="fFind" class="two"><label class="field" style="grid-column:1/-1">الآيدي أو اليوزر<input name="q" placeholder="123456 أو @user"></label>
+          <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
+        <div id="userBox"></div>
+      </div></details>
+
+      <details class="card"><summary>🛠 الإعدادات</summary><div class="inner">
+        <form id="fSet" class="inner" style="padding:0">
+          <div class="two">
+            <label class="field">نقاط كل دعوة<input name="referral_reward" type="number" step="0.001" value="${esc(s.referral_reward)}"></label>
+            <label class="field">انتظار مهمة الرابط (ثانية)<input name="link_task_wait" type="number" value="${esc(s.link_task_wait)}"></label>
+            <label class="field">نقاط الإعلان<input name="ad_reward" type="number" step="0.001" value="${esc(s.ad_reward)}"></label>
+            <label class="field">إعلانات باليوم<input name="ad_daily_limit" type="number" value="${esc(s.ad_daily_limit)}"></label>
+          </div>
+          <label class="field">Adsgram Block ID (فارغ = بدون إعلانات)<input name="adsgram_block_id" value="${esc(s.adsgram_block_id)}"></label>
+          <label class="field">جوائز الدخول اليومي (مفصولة بفاصلة)<input name="daily_rewards" value="${esc(s.daily_rewards)}"></label>
+          <label class="field">قناة الأخبار (تطلع بالرئيسية)<input name="news_channel" value="${esc(s.news_channel)}" placeholder="@channel"></label>
+          <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
+          <button class="btn btn-primary">💾 حفظ</button>
+        </form>
+      </div></details>
+
+      <details class="card"><summary>📣 الإذاعة</summary><div class="inner">
+        <p class="muted">${bc.last ? `آخر إذاعة: ${{ running: '⏳ شغالة', done: '✅ خلصت', stopped: '⛔ موقوفة' }[bc.last.status] || bc.last.status} · وصلت ${bc.last.sent} · فشلت ${bc.last.failed}` : 'ماكو إذاعات بعد.'} · الجمهور: ${bc.audience}</p>
+        <form id="fBc" class="inner" style="padding:0"><label class="field">الرسالة (يدعم &lt;b&gt; و &lt;a href&gt;)<textarea name="text"></textarea></label>
+          <div class="two"><button class="btn btn-secondary" name="test" value="1">🧪 تجربة لي</button><button class="btn btn-primary">📣 إرسال للكل</button></div></form>
+        ${bc.last && bc.last.status === 'running' ? '<button class="btn btn-danger" id="bcStop">⛔ إيقاف الإذاعة</button>' : ''}
+      </div></details>
+
+      ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>
+      <details class="card"><summary>📦 نقل البيانات من البوت القديم</summary><div class="inner">
+        <p class="muted">ينقل المستخدمين ونقاطهم ودعواتهم والمهام والقنوات الإجبارية والمشرفين. تكدر تعيده أكثر من مرة بدون تكرار.</p>
+        <form id="fImp" class="inner" style="padding:0"><label class="field">رابط السيرفر القديم<input name="url" placeholder="https://xxx.up.railway.app"></label>
+          <label class="field">MIGRATION_KEY<input name="key" type="password"></label><button class="btn btn-primary">🚚 ابدأ النقل</button></form>
+        <div id="impLog" class="muted"></div>
+      </div></details>` : ''}
+    `);
+
+    const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { notify('error'); toast(e.message, true); } finally { if (btn) btn.disabled = false; } };
+    const form = (id) => document.getElementById(id);
+    const vals = (f) => Object.fromEntries(new FormData(f).entries());
+
+    const fTask = form('fTask');
+    const syncType = () => { const v = fTask.type.value; fTask.querySelector('[data-for=chat]').classList.toggle('hidden', v === 'link'); };
+    fTask.type.onchange = syncType; syncType();
+    fTask.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/tasks/add', vals(fTask)); toast('✅ انضافت المهمة'); pageAdmin(); }); };
+    $page.querySelectorAll('[data-tog]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/tasks/update', { id: b.dataset.tog, active: b.dataset.a === '1' }); pageAdmin(); })));
+    $page.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
+      const ask = () => busy(b, async () => { await api('admin/tasks/delete', { id: b.dataset.del }); toast('🗑 انحذفت'); pageAdmin(); });
+      if (TG && TG.showConfirm) TG.showConfirm('تحذف المهمة؟', (ok) => ok && ask()); else ask();
+    }));
+
+    form('fForced').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/forced/add', vals(e.target)); toast('✅ انضافت'); pageAdmin(); }); };
+    $page.querySelectorAll('[data-fdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/forced/delete', { chatId: b.dataset.fdel }); pageAdmin(); })));
+
+    const showUser = (u, q) => {
+      form('userBox').innerHTML = `<div class="card" style="padding:12px">
+        <div class="row"><span><bdi>${esc(u.name)}</bdi><small>ID ${u.id} · ${u.refs} دعوة${u.blocked ? ' · حاظر البوت' : ''}</small></span><b style="color:var(--accent-glow)">${fmt(u.points)}</b></div>
+        <form id="fPts" class="two" style="margin-top:8px"><label class="field">نقاط (+ أو -)<input name="amount" type="number" step="0.001"></label><label class="field">السبب<input name="reason"></label>
+          <button class="btn btn-primary" style="grid-column:1/-1">💰 تعديل الرصيد</button></form>
+        <button class="btn ${u.banned ? 'btn-secondary' : 'btn-danger'}" id="banBtn" style="margin-top:8px">${u.banned ? '✅ فك الحظر' : '🚫 حظر'}</button></div>`;
+      form('fPts').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/users/points', { q, ...vals(e.target) }); toast('✅ تم'); const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
+      form('banBtn').onclick = (e) => busy(e.target, async () => { await api('admin/users/ban', { q, ban: !u.banned }); const r = await api('admin/users/find', { q }); showUser(r.user, q); });
+    };
+    form('fFind').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value; busy(e.submitter, async () => { const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
+
+    form('fSet').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/settings/set', { settings: vals(e.target) }); toast('💾 انحفظت'); }); };
+
+    form('fBc').onsubmit = (e) => {
+      e.preventDefault();
+      const test = e.submitter && e.submitter.name === 'test';
+      busy(e.submitter, async () => { await api('admin/broadcast/create', { text: e.target.text.value, test }); toast(test ? '🧪 وصلتك تجربة' : '📣 بدأت الإذاعة (تنرسل تدريجياً)'); if (!test) pageAdmin(); });
+    };
+    const stop = form('bcStop');
+    if (stop) stop.onclick = () => busy(stop, async () => { await api('admin/broadcast/stop'); pageAdmin(); });
+
+    if (owner) {
+      const drawAdmins = async () => {
+        const r = await api('admin/admins/list');
+        form('admBox').innerHTML = `<p class="muted">المالك: ${r.ownerId}</p>` + r.admins.map((a) => `<div class="row"><span><bdi>${esc(a.name)}</bdi><small>${a.id}</small></span><button class="btn btn-danger btn-sm" data-adel="${a.id}">🗑</button></div>`).join('') +
+          `<form id="fAdm" class="two"><label class="field" style="grid-column:1/-1">آيدي أو يوزر (لازم يكون فاتح البوت)<input name="q"></label><button class="btn btn-primary" style="grid-column:1/-1">➕ إضافة مشرف</button></form>`;
+        form('fAdm').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/admins/add', vals(e.target)); drawAdmins(); }); };
+        form('admBox').querySelectorAll('[data-adel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/admins/delete', { id: b.dataset.adel }); drawAdmins(); })));
+      };
+      drawAdmins().catch(() => {});
+      const names = { admins: 'المشرفين', forced: 'القنوات الإجبارية', tasks: 'المهام', users: 'المستخدمين', referrals: 'الدعوات', user_tasks: 'المهام المنجزة' };
+      form('fImp').onsubmit = (e) => {
+        e.preventDefault();
+        const { url, key } = vals(e.target);
+        const log = form('impLog');
+        busy(e.submitter, async () => {
+          let step = { what: 'admins', skip: 0 };
+          const counts = {};
+          while (step) {
+            const r = await api('admin/import', { url, key, ...step });
+            counts[r.what] = (counts[r.what] || 0) + r.imported;
+            log.innerHTML = Object.entries(counts).map(([k, n]) => `✅ ${names[k]}: ${n}`).join('<br>') + (r.next ? `<br>⏳ ${names[r.next.what]}…` : '');
+            step = r.next;
+          }
+          notify('success'); toast('🎉 خلص النقل');
+        });
+      };
+    }
+  }
+
+  // Open a tab from a bot button: ?tab=tasks
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
