@@ -17,10 +17,10 @@ export async function tg(env, method, body = {}) {
 export const botId = (env) => Number(String(env.BOT_TOKEN || '').split(':')[0]);
 
 /** Sends a message; marks the user as having blocked the bot on 403. */
-export async function sendMessage(env, chatId, text, extra = {}) {
+export async function sendMessage(env, c, chatId, text, extra = {}) {
   const res = await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
-  if (!res.ok && res.error_code === 403 && env.DB) {
-    await env.DB.prepare('UPDATE users SET bot_blocked = 1 WHERE id = ?').bind(chatId).run().catch(() => {});
+  if (!res.ok && res.error_code === 403 && c) {
+    await c.users.updateOne({ telegramId: Number(chatId) }, { $set: { botBlocked: true } }).catch(() => {});
   }
   return res;
 }

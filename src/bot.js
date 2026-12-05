@@ -15,23 +15,23 @@ function openButton(appUrl, text = '🚀 فتح البوت') {
 
 const IN = new Set(['creator', 'administrator', 'member', 'restricted']);
 
-export async function handleUpdate(env, update, appUrl) {
-  const db = env.DB;
+export async function handleUpdate(x, update, appUrl) {
+  const { env, c } = x;
 
   if (update.message?.chat?.type === 'private' && update.message.from) {
     const msg = update.message;
     const text = msg.text || '';
-    const { user, isNew } = await upsertUser(db, msg.from);
+    const { user, isNew } = await upsertUser(c, msg.from);
     if (text.startsWith('/start')) {
       const payload = text.split(/\s+/)[1] || '';
-      await registerReferral(db, user, parseRefToken(payload), isNew);
+      await registerReferral(c, user, parseRefToken(payload), isNew);
     }
-    if (user.is_banned) return sendMessage(env, msg.chat.id, '🚫 أنت محظور من استخدام هذا البوت.');
-    const s = await getSettings(db);
-    if (s.maintenance === '1' && Number(env.OWNER_ID) !== user.id) {
-      return sendMessage(env, msg.chat.id, '🔧 البوت بالصيانة حالياً، ارجع بعد شوية.');
+    if (user.isBanned) return sendMessage(env, c, msg.chat.id, '🚫 أنت محظور من استخدام هذا البوت.');
+    const s = await getSettings(c);
+    if (s.maintenance === '1' && Number(env.OWNER_ID) !== user.telegramId) {
+      return sendMessage(env, c, msg.chat.id, '🔧 البوت بالصيانة حالياً، ارجع بعد شوية.');
     }
-    return sendMessage(env, msg.chat.id,
+    return sendMessage(env, c, msg.chat.id,
       `أهلاً <b>${escapeHtml(displayName(user))}</b> 👋\n\n` +
       '🎯 سوِّ المهام واجمع نقاط\n🔥 ادخل كل يوم واستلم جائزتك\n👥 ادعُ أصدقاءك وخذ نقاط عن كل واحد\n\n' +
       '🚀 وقريباً تكدر تموّل قناتك بنقاطك!',
@@ -42,8 +42,8 @@ export async function handleUpdate(env, update, appUrl) {
   if (update.my_chat_member?.chat?.type === 'private') {
     const m = update.my_chat_member;
     const blocked = m.new_chat_member.status === 'kicked';
-    await db.prepare('UPDATE users SET bot_blocked = ? WHERE id = ?').bind(blocked ? 1 : 0, m.from.id).run();
-    if (blocked) await revokeReferral(env, m.from.id);
+    await c.users.updateOne({ telegramId: m.from.id }, { $set: { botBlocked: blocked } });
+    if (blocked) await revokeReferral(env, c, m.from.id);
     return;
   }
 
@@ -52,7 +52,7 @@ export async function handleUpdate(env, update, appUrl) {
     const m = update.chat_member;
     const was = IN.has(m.old_chat_member.status) && (m.old_chat_member.status !== 'restricted' || m.old_chat_member.is_member);
     const now = IN.has(m.new_chat_member.status) && (m.new_chat_member.status !== 'restricted' || m.new_chat_member.is_member);
-    if (was && !now) await onChatLeave(env, m.chat, m.new_chat_member.user.id);
+    if (was && !now) await onChatLeave(env, c, m.chat, m.new_chat_member.user.id);
     return;
   }
 }

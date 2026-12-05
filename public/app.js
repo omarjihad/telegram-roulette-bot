@@ -404,13 +404,7 @@
         ${bc.last && bc.last.status === 'running' ? '<button class="btn btn-danger" id="bcStop">⛔ إيقاف الإذاعة</button>' : ''}
       </div></details>
 
-      ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>
-      <details class="card"><summary>📦 نقل البيانات من البوت القديم</summary><div class="inner">
-        <p class="muted">ينقل المستخدمين ونقاطهم ودعواتهم والمهام والقنوات الإجبارية والمشرفين. تكدر تعيده أكثر من مرة بدون تكرار.</p>
-        <form id="fImp" class="inner" style="padding:0"><label class="field">رابط السيرفر القديم<input name="url" placeholder="https://xxx.up.railway.app"></label>
-          <label class="field">MIGRATION_KEY<input name="key" type="password"></label><button class="btn btn-primary">🚚 ابدأ النقل</button></form>
-        <div id="impLog" class="muted"></div>
-      </div></details>` : ''}
+      ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>` : ''}
     `);
 
     const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { notify('error'); toast(e.message, true); } finally { if (btn) btn.disabled = false; } };
@@ -460,23 +454,6 @@
         form('admBox').querySelectorAll('[data-adel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/admins/delete', { id: b.dataset.adel }); drawAdmins(); })));
       };
       drawAdmins().catch(() => {});
-      const names = { admins: 'المشرفين', forced: 'القنوات الإجبارية', tasks: 'المهام', users: 'المستخدمين', referrals: 'الدعوات', user_tasks: 'المهام المنجزة' };
-      form('fImp').onsubmit = (e) => {
-        e.preventDefault();
-        const { url, key } = vals(e.target);
-        const log = form('impLog');
-        busy(e.submitter, async () => {
-          let step = { what: 'admins', skip: 0 };
-          const counts = {};
-          while (step) {
-            const r = await api('admin/import', { url, key, ...step });
-            counts[r.what] = (counts[r.what] || 0) + r.imported;
-            log.innerHTML = Object.entries(counts).map(([k, n]) => `✅ ${names[k]}: ${n}`).join('<br>') + (r.next ? `<br>⏳ ${names[r.next.what]}…` : '');
-            step = r.next;
-          }
-          notify('success'); toast('🎉 خلص النقل');
-        });
-      };
     }
   }
 

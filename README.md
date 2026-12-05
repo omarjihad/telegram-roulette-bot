@@ -1,53 +1,41 @@
-# بوت MF على Cloudflare (نقاط + مهام + دعوات)
+# بوت MF على Cloudflare
 
-كل شي بـ Worker واحد: البوت (Webhook) + التطبيق المصغّر + قاعدة البيانات D1.
-ما يحتاج Railway ولا MongoDB. التطبيق مكتوب JS عادي بدون React، حجمه أقل من 150KB مع الخط.
+البوت كله يشتغل على Cloudflare، ويستخدم **نفس قاعدة MongoDB Atlas القديمة**.
+فالأعضاء والنقاط والدعوات والمهام تبقى مثل ما هي، بدون أي نقل. وما نحتاج Railway.
 
-## الموجود
-- الرئيسية: الرصيد، الدخول اليومي (سلسلة 7 أيام)، بطاقة "تمويل القنوات — قريباً".
-- المهام: اشتراك بقناة/كروب (يتحقق تلقائياً)، إضافة مجلد، زيارة رابط (مؤقت)، مشاهدة إعلان Adsgram.
-  إذا المستخدم غادر القناة بعد ما أخذ النقاط تنخصم منه تلقائياً.
-- الدعوات: نفس روابط `ref_` القديمة تبقى شغالة. الدعوة تنحسب بعد الكابتشا + الاشتراك الإجباري،
-  وإذا المدعو حظر البوت تنلغي وتنخصم نقاطها. ترتيب أكثر الداعين.
-- السجل: كل حركة نقاط.
-- الإدارة (داخل التطبيق): إحصائيات، المهام، الاشتراك الإجباري، بحث مستخدم + تعديل نقاط + حظر،
-  الإعدادات، الإذاعة، المشرفين، ونقل البيانات من البوت القديم.
+## التشغيل (مرة وحدة)
 
-## التشغيل (كله من المتصفح)
+1. **MongoDB Atlas** → Network Access → تأكد إن `0.0.0.0/0` مضاف (Allow access from anywhere).
+   وانسخ رابط الاتصال `mongodb+srv://...` (نفس `MONGODB_URI` القديم).
+2. **Cloudflare** → Workers & Pages → Create → Import a repository → اختار هذا الريبو → Deploy.
+3. افتح الـ Worker → Settings → Variables and Secrets وضيف:
 
-1. **قاعدة البيانات**: Cloudflare → Storage & Databases → D1 → Create، الاسم `mf-funding`.
-   انسخ الـ Database ID وحطه بـ `wrangler.toml` مكان `PUT-YOUR-D1-DATABASE-ID-HERE`.
-   الجداول تنسوّى تلقائياً.
-2. **الـ Worker**: Workers & Pages → Create → Import a repository → اختار الريبو،
-   و Root directory فارغ (جذر الريبو)، و Deploy command = `npx wrangler deploy`.
-3. **المتغيرات** (Settings → Variables and Secrets):
-   - `OWNER_ID` = آيديك بتيليجرام
-   - `BOT_USERNAME` = يوزر البوت بدون @
-   - `APP_SHORT_NAME` = اسم الـ Mini App من BotFather إذا كان عندك (حتى الروابط القديمة `t.me/bot/app?startapp=` تبقى شغالة)
-   - `APP_URL` = رابط الـ Worker، مثل `https://mf-funding.xxx.workers.dev/`
-   - Secret `BOT_TOKEN` = **نفس توكن البوت القديم**
-   - Secret `SETUP_KEY` = أي كلمة سر طويلة
-   - Secret `ADSGRAM_REWARD_KEY` (اختياري) = كلمة سر لإعلانات Adsgram
+| الاسم | النوع | القيمة |
+|---|---|---|
+| `BOT_TOKEN` | Secret | توكن البوت (نفس القديم) |
+| `MONGODB_URI` | Secret | رابط MongoDB (نفس القديم) |
+| `SETUP_KEY` | Secret | أي كلمة سر |
+| `OWNER_ID` | Text | آيديك بتيليجرام |
+| `BOT_USERNAME` | Text | يوزر البوت بدون @ |
+| `APP_URL` | Text | رابط الـ Worker وبآخره `/` |
+| `APP_SHORT_NAME` | Text | (اختياري) اسم الـ Mini App من BotFather إذا كان عندك |
 
-## النقل من البوت القديم (بالترتيب)
+4. افتح بالمتصفح: `https://<رابط-الworker>/setup?key=<SETUP_KEY>`
+   لازم يطلع `"ok": true` وعدد المستخدمين من MongoDB.
+5. إذا عندك Mini App بـ BotFather: `/myapps` → البوت → Edit Web App URL → حط `APP_URL`.
 
-البوت القديم محفوظ كامل بفرع `roulette-old` ومعاه نقطة التصدير.
+خلص، افتح البوت بتيليجرام.
 
-1. بالسيرفر القديم (Railway) أضف متغير `MIGRATION_KEY` (16 حرف أو أكثر) وانشر التحديث
-   ولازم Railway يسحب من فرع `roulette-old`: Settings → Source → Branch = `roulette-old`.
-2. بنفس Railway خلي `BOT_POLLING_ENABLED=false` حتى البوت القديم يوكف يستلم رسائل.
-3. افتح بالمتصفح: `https://<worker>/setup?key=<SETUP_KEY>` → لازم يطلع `"ok": true`.
-4. إذا عندك Mini App بـ BotFather: `/myapps` → البوت → Edit Web App URL → حط `APP_URL`.
-5. افتح البوت → الإدارة → **نقل البيانات** → حط رابط Railway و `MIGRATION_KEY` → ابدأ.
-   ينقل المستخدمين ونقاطهم (`spinPoints`)، والدعوات، والمهام، والمهام المنجزة، والقنوات الإجبارية، والمشرفين.
-   تكدر تعيده بدون ما يتكرر شي.
-6. تأكد من الأرقام بالإحصائيات، وبعدها طفّي مشروع Railway.
+## شنو بيه
+- الرئيسية: الرصيد، الدخول اليومي، "تمويل القنوات — قريباً".
+- المهام: اشتراك بقناة (يتحقق تلقائياً)، مجلد، زيارة رابط، إعلان Adsgram. المغادرة بعد الاستلام تخصم النقاط.
+- الدعوات: نفس روابط `ref_` القديمة. الدعوة تنحسب بعد الكابتشا والاشتراك الإجباري، وتنلغي إذا المدعو حظر البوت.
+- السجل، ولوحة الإدارة (إحصائيات، مهام، اشتراك إجباري، مستخدمين، إعدادات، إذاعة، مشرفين).
 
 ## ملاحظات
-- البوت لازم يكون **أدمن** بكل قناة مهمة أو قناة إجبارية (حتى يتحقق ويعرف منو غادر).
-- الإذاعة تنرسل 40 رسالة بالدقيقة على الخطة المجانية (2500 مستخدم ≈ ساعة).
-  على الخطة المدفوعة حط متغير `BROADCAST_BATCH=500`.
-- Adsgram: بلوحة Adsgram خلي Reward URL =
-  `https://<worker>/api/adsgram/reward?userid=[userId]&key=<ADSGRAM_REWARD_KEY>`
-  وحط Block ID من الإدارة → الإعدادات.
-- الإنجليزي والروليت والألعاب والتبادل والسباق انشالت. التمويل (طلبات SMM) هو المرحلة الجاية.
+- البوت لازم يكون **أدمن** بكل قناة مهمة أو قناة إجبارية.
+- الإذاعة: 40 رسالة بالدقيقة على الخطة المجانية.
+- Adsgram Reward URL: `https://<worker>/api/adsgram/reward?userid=[userId]&key=<ADSGRAM_REWARD_KEY>` (وضيف `ADSGRAM_REWARD_KEY` كـ Secret).
+- البيانات الجديدة تنحفظ بنفس القاعدة بجداول جديدة تبدي بـ `mf` و `pointlogs`. النقاط هي نفس حقل `spinPoints`.
+- إذا Atlas مو بأوروبا، ضيف متغير `LOCATION_HINT` (`me` للشرق الأوسط، `enam` لأمريكا).
+- النسخة القديمة (الروليت) محفوظة بفرع `roulette-old` إذا احتجتها.
