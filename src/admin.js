@@ -2,6 +2,7 @@
 import { addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
 import { ApiError, TASK_TYPES, taskView } from './api.js';
 import { normalizeChat, resolveChatAsAdmin, tg } from './tg.js';
+import { handleStoreAdmin } from './store.js';
 
 const num = (v, name) => {
   const n = Number(v);
@@ -25,6 +26,8 @@ export async function handleAdmin(x, path, body, auth) {
   if (!role) throw new ApiError('للمشرفين فقط', 403, 'FORBIDDEN');
   const me = auth.user.id;
   const t = new Date();
+
+  if (path.startsWith('store/')) return handleStoreAdmin(x, path, body);
 
   switch (path) {
     case 'stats': {

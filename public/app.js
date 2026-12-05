@@ -64,12 +64,13 @@
   const ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     tasks: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    store: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
     refs: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     history: '<path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4"/><path d="M19 17V5a2 2 0 0 0-2-2H4M15 8h-5M15 12h-5"/>',
     admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   };
   function drawNav() {
-    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['refs', 'إحالاتي'], ['history', 'السجل']];
+    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['store', 'التمويل'], ['refs', 'إحالاتي'], ['history', 'السجل']];
     if (me && me.isAdmin) items.push(['admin', 'الإدارة']);
     $nav.innerHTML = items.map(([k, l]) => `<button class="nav-item ${tab === k ? 'active' : ''}" data-tab="${k}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg><span>${l}</span></button>`).join('');
@@ -85,7 +86,7 @@
   function go(t) {
     tab = t;
     drawNav();
-    ({ home: pageHome, tasks: pageTasks, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
+    ({ home: pageHome, tasks: pageTasks, store: pageStore, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
   }
 
   // ---------- boot + gates
@@ -185,18 +186,17 @@
           <span class="ico">👥</span><strong>ادعُ أصدقاءك</strong><small>نقاط عن كل صديق</small></button>
       </div>
 
-      <button class="art-card soon-card" id="soon">
+      <button class="art-card soon-card" data-go="store">
         <span class="label">🚀 تمويل القنوات</span>
         <strong>موّل قناتك بنقاطك</strong>
-        <span class="sub">أعضاء، تفاعلات وتعزيزات لقناتك</span>
-        <span class="pill">قريباً</span><span class="big">📈</span>
+        <span class="sub">أعضاء، مشاهدات، تفاعلات وتعزيزات</span>
+        <span class="pill">ادخل ←</span><span class="big">📈</span>
       </button>
 
       <button class="art-card" data-go="history"><span class="art-bg" style="background-image:url(/art/inventory.svg)"></span><span class="art-shade"></span>
         <span class="label">📜 السجل</span><strong>كل حركات نقاطك</strong><span class="sub">شنو ربحت ومنين</span></button>
     `);
     $page.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { haptic(); go(b.dataset.go); }));
-    document.getElementById('soon').onclick = () => toast('🔜 قريباً! جمّع نقاطك من هسه 🔥');
     const news = document.getElementById('news');
     if (news) news.onclick = () => openLink('https://t.me/' + me.newsChannel.replace(/^@/, ''));
     const cb = document.getElementById('claimDaily');
@@ -288,6 +288,75 @@
     pageTasks();
   }
 
+
+  // ---------- store (funding)
+  const ORDER_STATUS = { pending: ['⏳', 'بالانتظار'], processing: ['⏳', 'قيد التنفيذ'], completed: ['✅', 'اكتمل'], partial: ['⚠️', 'جزئي'], canceled: ['❌', 'ملغي'], failed: ['❌', 'فشل'] };
+  let storeCat = null;
+  async function pageStore() {
+    render(`<h1 class="page-title">🚀 التمويل</h1><div class="loader"><span></span></div>`);
+    let d;
+    try { d = await api('store'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'store') return;
+    if (!d.categories.includes(storeCat)) storeCat = d.categories[0] || null;
+    const list = d.services.filter((v) => v.category === storeCat);
+    render(`<h1 class="page-title">🚀 التمويل</h1><p class="page-sub">اصرف نقاطك على قناتك: اختار الخدمة، حط الرابط والكمية.</p>
+      <div class="card balance-bar"><span>رصيدك</span><b>${fmt(d.points)} نقطة</b></div>
+      ${!d.open ? '<div class="card" style="border-color:rgba(239,68,68,.5)">⛔ التمويل متوقف مؤقتاً، ارجع بعد شوية.</div>' : ''}
+      ${d.services.length ? `<div class="chips">${d.categories.map((k) => `<button class="chip-btn ${k === storeCat ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+      ${list.map((v) => `<button class="svc" data-svc="${v.id}">
+          <span class="svc-main"><strong>${esc(v.name)}</strong>${v.desc ? `<small>${esc(v.desc)}</small>` : ''}<small>الكمية: ${fmt(v.min)} – ${fmt(v.max)}</small></span>
+          <span class="svc-price"><b>${fmt(v.price)}</b><small>نقطة / 1000</small></span></button>`).join('')}`
+        : '<div class="empty"><b>🛠</b>نجهّز الخدمات، ارجع قريباً</div>'}
+      <div class="card"><h3>📦 طلباتي</h3>${d.orders.length ? d.orders.map((o) => {
+        const [i, l] = ORDER_STATUS[o.status] || ['•', o.status];
+        return `<div class="row"><span><bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ` · رجع ${fmt(o.refunded)}` : ''}</small></span><span class="badge ${o.status === 'completed' ? 'qualified' : ['canceled', 'failed'].includes(o.status) ? 'revoked' : ''}">${i} ${l}</span></div>`;
+      }).join('') : '<p class="muted">ما سويت طلبات بعد.</p>'}</div>`);
+    $page.querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { haptic(); storeCat = b.dataset.cat; pageStore(); }));
+    const byId = Object.fromEntries(d.services.map((v) => [v.id, v]));
+    $page.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { haptic(); orderSheet(byId[b.dataset.svc], d); }));
+  }
+
+  function orderSheet(v, d) {
+    const cost = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
+    const presets = [v.min, 100, 500, 1000, 5000, 10000].filter((q, i, a) => q >= v.min && q <= v.max && a.indexOf(q) === i).slice(0, 5);
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet">
+      <div class="sheet-head"><strong>${esc(v.name)}</strong><button class="x" data-x>✕</button></div>
+      <p class="muted" style="margin:0">${fmt(v.price)} نقطة لكل 1000 · من ${fmt(v.min)} إلى ${fmt(v.max)}</p>
+      <label class="field">الرابط (قناة عامة أو منشور)<input id="oLink" inputmode="url" placeholder="https://t.me/..." dir="ltr"></label>
+      <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${presets.includes(1000) ? 1000 : v.min}"></label>
+      <div class="chips">${presets.map((q) => `<button class="chip-btn" data-q="${q}">${fmt(q)}</button>`).join('')}</div>
+      <div class="card balance-bar"><span>الكلفة</span><b id="oCost"></b></div>
+      <p class="muted" id="oBal" style="margin:0"></p>
+      <button class="btn btn-primary" id="oGo">🚀 اطلب الآن</button>
+    </div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
+    const q = wrap.querySelector('#oQty'), go = wrap.querySelector('#oGo');
+    const upd = () => {
+      const n = Math.floor(Number(q.value) || 0), c = cost(n);
+      wrap.querySelector('#oCost').textContent = `${fmt(c)} نقطة`;
+      const ok = n >= v.min && n <= v.max, enough = d.points >= c;
+      wrap.querySelector('#oBal').textContent = !ok ? `الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}` : enough ? `يبقى برصيدك ${fmt(Math.round((d.points - c) * 1000) / 1000)} نقطة` : `نقاطك ما تكفي (عندك ${fmt(d.points)})`;
+      go.disabled = !ok || !enough || !d.open;
+    };
+    q.oninput = upd;
+    wrap.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { q.value = b.dataset.q; upd(); }));
+    upd();
+    go.onclick = async () => {
+      const link = wrap.querySelector('#oLink').value.trim();
+      if (!/^https?:\/\//i.test(link)) return toast('حط الرابط أولاً', true);
+      go.disabled = true;
+      try {
+        const r = await api('store/order', { service: v.id, link, quantity: Math.floor(Number(q.value)) });
+        notify('success'); close(); toast(`🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
+        refreshMe(); pageStore();
+      } catch (e) { notify('error'); toast(e.message, true); go.disabled = false; }
+    };
+  }
+
   // ---------- referrals
   async function pageRefs() {
     render(`<h1 class="page-title">👥 إحالاتي</h1><div class="loader"><span></span></div>`);
@@ -369,6 +438,8 @@
           <button class="btn btn-danger btn-sm" data-del="${t.id}">حذف</button></span></div>`).join('')}
       </div></details>
 
+      <details class="card" id="dStore"><summary>🚀 خدمات التمويل</summary><div class="inner" id="storeBox"><p class="muted">تحميل…</p></div></details>
+
       <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
         <form id="fForced" class="two"><label class="field">القناة<input name="chat" placeholder="@channel"></label><label class="field">رابط (للخاصة)<input name="url"></label>
           <button class="btn btn-primary" style="grid-column:1/-1">➕ إضافة</button></form>
@@ -392,6 +463,10 @@
           <label class="field">Adsgram Block ID (فارغ = بدون إعلانات)<input name="adsgram_block_id" value="${esc(s.adsgram_block_id)}"></label>
           <label class="field">جوائز الدخول اليومي (مفصولة بفاصلة)<input name="daily_rewards" value="${esc(s.daily_rewards)}"></label>
           <label class="field">قناة الأخبار (تطلع بالرئيسية)<input name="news_channel" value="${esc(s.news_channel)}" placeholder="@channel"></label>
+          <div class="two">
+            <label class="field">التمويل<select name="store_enabled"><option value="1">شغال</option><option value="0" ${s.store_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">طلبات تمويل باليوم لكل عضو<input name="store_daily_limit" type="number" value="${esc(s.store_daily_limit)}"></label>
+          </div>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
           <button class="btn btn-primary">💾 حفظ</button>
         </form>
@@ -421,6 +496,57 @@
     const form = (id) => document.getElementById(id);
     const vals = (f) => Object.fromEntries(new FormData(f).entries());
 
+
+    // ---- funding services (loaded when the section is opened)
+    const CATS = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
+    const stOrder = { pending: '⏳', processing: '⏳', completed: '✅', partial: '⚠️', canceled: '❌', failed: '❌' };
+    const drawStore = async () => {
+      const box = form('storeBox');
+      const [pn, sv, od] = await Promise.all([api('admin/store/panel'), api('admin/store/services'), api('admin/store/orders')]);
+      box.innerHTML = `
+        <div class="card balance-bar"><span>رصيد اللوحة</span><b>${pn.error ? '⚠️ ' + esc(pn.error) : esc(pn.balance) + ' ' + esc(pn.currency)}</b></div>
+        <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
+          <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
+        <div id="searchBox"></div>
+        <form id="fSvc" class="inner hidden" style="padding:0">
+          <h3 style="margin:6px 0 0">➕ إضافة خدمة للمتجر</h3>
+          <p class="muted" id="svcRate" style="margin:0"></p>
+          <div class="two"><label class="field">رقم الخدمة باللوحة<input name="providerServiceId" type="number"></label>
+            <label class="field">القسم<select name="category">${CATS.map((k) => `<option>${k}</option>`).join('')}</select></label></div>
+          <label class="field">الاسم اللي يشوفه العضو<input name="name"></label>
+          <label class="field">وصف قصير (اختياري)<input name="desc" placeholder="مثلاً: ثابتين 30 يوم"></label>
+          <div class="kv"><label class="field">نقاط لكل 1000<input name="price" type="number" step="0.001"></label>
+            <label class="field">أقل كمية<input name="min" type="number"></label><label class="field">أعلى كمية<input name="max" type="number"></label></div>
+          <input type="hidden" name="rate">
+          <button class="btn btn-primary">✅ أضف للمتجر</button>
+        </form>
+        <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
+        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · رقم ${v.providerServiceId}${v.providerRate ? ` · كلفتك $${v.providerRate}/1000` : ''}${v.active ? '' : ' · ⛔ موقوفة'}</small></span>
+          <span class="task-btns"><input class="mini" type="number" step="0.001" value="${v.price}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
+        <h3 style="margin:8px 0 0">آخر الطلبات</h3>
+        ${od.orders.map((o) => `<div class="row"><span><bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.error ? ' · ' + esc(o.error) : ''}</small></span><span>${stOrder[o.status] || o.status}</span></div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
+      const fSvc = form('fSvc');
+      form('fSearch').onsubmit = (e) => {
+        e.preventDefault();
+        busy(e.submitter, async () => {
+          const r = await api('admin/store/search', { q: e.target.q.value });
+          const sb = form('searchBox');
+          sb.innerHTML = `<p class="muted">${r.found.length} نتيجة (من ${r.total}) — مرتبة من الأرخص</p>` + r.found.map((v, i) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>#${v.id} · $${v.rate}/1000 · ${v.min}–${v.max}${v.refill ? ' · تعويض' : ''}${v.type !== 'Default' ? ' · ⚠️ ' + esc(v.type) : ''}</small></span><button class="btn btn-primary btn-sm" data-pick="${i}">اختار</button></div>`).join('');
+          sb.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => {
+            const v = r.found[b.dataset.pick];
+            fSvc.classList.remove('hidden');
+            fSvc.providerServiceId.value = v.id; fSvc.name.value = v.name.slice(0, 60); fSvc.min.value = v.min; fSvc.max.value = Math.min(v.max, 100000); fSvc.rate.value = v.rate;
+            form('svcRate').textContent = `كلفتك: $${v.rate} لكل 1000. حدد كم نقطة يدفع العضو لكل 1000.`;
+            fSvc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }));
+        });
+      };
+      fSvc.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/store/add', vals(fSvc)); toast('✅ انضافت للمتجر'); drawStore(); }); };
+      box.querySelectorAll('[data-sv]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/update', { id: b.dataset.sv, active: b.dataset.a === '1' }); drawStore(); })));
+      box.querySelectorAll('[data-sdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/delete', { id: b.dataset.sdel }); drawStore(); })));
+      box.querySelectorAll('[data-price]').forEach((inp) => (inp.onchange = () => busy(null, async () => { await api('admin/store/update', { id: inp.dataset.price, price: inp.value }); toast('💾 انحفظ السعر'); })));
+    };
+    form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
     const fTask = form('fTask');
     const syncType = () => { const v = fTask.type.value; fTask.querySelector('[data-for=chat]').classList.toggle('hidden', v === 'link'); };
     fTask.type.onchange = syncType; syncType();

@@ -4,6 +4,7 @@ import { appUrl as fixAppUrl, verifyInitData, tg } from './tg.js';
 import { ApiError, creditAd, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
+import { runOrders } from './store.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -40,6 +41,7 @@ export async function handle(request, env, db) {
 
     if (path === '/__cron') {
       if (!sameSecret(request.headers.get('x-cron-key'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
+      await runOrders(x).catch((e) => console.error('orders', e));
       await runBroadcast(x);
       return new Response('ok');
     }

@@ -1,0 +1,223 @@
+// Funding store: members spend points on SMM services (members, views, reactions, boosts…).
+// Orders go to an SMM panel through the standard "API v2" (SMM8 by default; any v2 panel works).
+import { addPoints, baghdadDay, oid, round3 } from './db.js';
+import { ApiError } from './api.js';
+import { escapeHtml, sendMessage } from './tg.js';
+
+export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
+const ACTIVE = ['pending', 'processing'];
+
+// ---------- SMM panel (API v2)
+export async function panel(env, action, params = {}) {
+  if (!env.SMM_API_KEY) throw new ApiError('مفتاح لوحة التمويل (SMM_API_KEY) مو مضبوط', 503, 'NO_PANEL');
+  const url = env.SMM_API_URL || 'https://smm8.com/api/v2';
+  const body = new URLSearchParams({ key: env.SMM_API_KEY, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
+  let r, data;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    data = await r.json();
+  } catch {
+    throw new ApiError('لوحة التمويل ما ترد حالياً', 502, 'PANEL_DOWN');
+  }
+  return data;
+}
+
+const panelStatus = (s) => {
+  const v = String(s || '').toLowerCase();
+  if (v === 'completed') return 'completed';
+  if (v === 'partial') return 'partial';
+  if (v === 'canceled' || v === 'cancelled' || v === 'refunded') return 'canceled';
+  return 'processing';
+};
+
+const serviceView = (s) => ({ id: String(s._id), name: s.name, category: s.category, desc: s.desc || '', price: round3(s.pointsPer1000), min: s.min, max: s.max });
+const orderView = (o) => ({ id: String(o._id), service: o.serviceName, link: o.link, quantity: o.quantity, cost: o.cost, status: o.status, remains: o.remains ?? null, refunded: o.refunded || 0, at: new Date(o.createdAt).getTime() });
+
+export function orderCost(service, quantity) {
+  return Math.max(0.001, round3((quantity / 1000) * service.pointsPer1000));
+}
+
+// ---------- member side
+export async function handleStore(x, path, body, user, s) {
+  const { env, c } = x;
+  switch (path) {
+    case 'store': {
+      const [services, orders] = await Promise.all([
+        c.services.find({ active: true }).sort({ sort: 1, createdAt: 1 }).toArray(),
+        c.orders.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(20).toArray(),
+      ]);
+      return {
+        open: s.store_enabled === '1',
+        points: round3(user.spinPoints),
+        categories: CATEGORIES.filter((k) => services.some((v) => v.category === k)),
+        services: services.map(serviceView),
+        orders: orders.map(orderView),
+        dailyLimit: Number(s.store_daily_limit) || 0,
+      };
+    }
+
+    case 'store/order': {
+      if (s.store_enabled !== '1') throw new ApiError('التمويل متوقف حالياً، ارجع بعد شوية', 403, 'CLOSED');
+      const id = oid(body.service);
+      const service = id && (await c.services.findOne({ _id: id, active: true }));
+      if (!service) throw new ApiError('الخدمة غير موجودة', 404);
+      const quantity = Math.floor(Number(body.quantity));
+      if (!Number.isFinite(quantity) || quantity < service.min || quantity > service.max) {
+        throw new ApiError(`الكمية لازم تكون بين ${service.min} و ${service.max}`, 422);
+      }
+      const link = String(body.link || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(link) || link.length > 300) throw new ApiError('حط رابط صحيح يبدأ بـ https://', 422);
+      if (service.telegramOnly && !/^https?:\/\/(t\.me|telegram\.me)\//i.test(link)) throw new ApiError('هاي الخدمة لتيليجرام بس: حط رابط t.me', 422);
+
+      const limit = Number(s.store_daily_limit) || 0;
+      if (limit) {
+        const today = await c.orders.countDocuments({ telegramId: user.telegramId, day: baghdadDay() });
+        if (today >= limit) throw new ApiError(`وصلت حد الطلبات اليومي (${limit})، ارجع باچر`, 429, 'LIMIT');
+      }
+      if (await c.orders.findOne({ telegramId: user.telegramId, serviceId: service._id, link, status: { $in: ACTIVE } })) {
+        throw new ApiError('عندك طلب شغال على نفس الرابط بنفس الخدمة، انتظره يخلص', 409, 'DUPLICATE');
+      }
+
+      const cost = orderCost(service, quantity);
+      // Take the points first (only if the balance covers it), then place the order.
+      const paid = await c.users.updateOne({ _id: user._id, spinPoints: { $gte: cost } }, { $inc: { spinPoints: -cost } });
+      if (!paid.modifiedCount) throw new ApiError(`نقاطك ما تكفي: تحتاج ${cost} نقطة`, 402, 'NO_POINTS');
+      const t = new Date();
+      const order = {
+        telegramId: user.telegramId, serviceId: service._id, serviceName: service.name, providerServiceId: service.providerServiceId,
+        link, quantity, cost, status: 'pending', providerOrderId: null, remains: null, refunded: 0, day: baghdadDay(), createdAt: t, updatedAt: t,
+      };
+      const { insertedId } = await c.orders.insertOne(order);
+      await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `تمويل: ${service.name} × ${quantity}`, createdAt: t });
+
+      let res;
+      try {
+        res = await panel(env, 'add', { service: service.providerServiceId, link, quantity });
+      } catch (e) {
+        res = { error: e.message };
+      }
+      if (!res || !res.order) {
+        // The panel refused: give everything back.
+        await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'failed', error: String((res && res.error) || 'unknown').slice(0, 200), refunded: cost, updatedAt: new Date() } });
+        await addPoints(c, user.telegramId, cost, `استرجاع: ${service.name} (فشل الطلب)`);
+        const err = String((res && res.error) || '');
+        if (/fund|balance|money/i.test(err)) {
+          if (env.OWNER_ID) await sendMessage(env, c, Number(env.OWNER_ID), '⚠️ رصيد لوحة التمويل خلص! اشحنها حتى ترجع الطلبات تشتغل.');
+          throw new ApiError('التمويل مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
+        }
+        throw new ApiError('ما انقبل الطلب ورجعت نقاطك. تأكد من الرابط (القناة لازم تكون عامة) وحاول مرة ثانية.', 422, 'PANEL_REFUSED');
+      }
+      await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(res.order), updatedAt: new Date() } });
+      return { ok: true, cost, order: String(insertedId) };
+    }
+
+    default:
+      throw new ApiError('Not found', 404, 'NOT_FOUND');
+  }
+}
+
+// ---------- admin side
+export async function handleStoreAdmin(x, path, body) {
+  const { env, c } = x;
+  const t = new Date();
+  switch (path) {
+    case 'store/panel': {
+      const bal = await panel(env, 'balance').catch((e) => ({ error: e.message }));
+      return { balance: bal.balance ?? null, currency: bal.currency || 'USD', error: bal.error || null, url: env.SMM_API_URL || 'https://smm8.com/api/v2' };
+    }
+    case 'store/search': {
+      // The panel's catalogue is big; return only the matches.
+      const q = String(body.q || '').trim().toLowerCase();
+      const list = await panel(env, 'services');
+      if (!Array.isArray(list)) throw new ApiError('اللوحة رجعت خطأ: ' + (list && list.error ? list.error : 'غير معروف'), 502);
+      const words = q.split(/\s+/).filter(Boolean);
+      const found = list
+        .filter((v) => {
+          const hay = `${v.service} ${v.name} ${v.category}`.toLowerCase();
+          return words.every((w) => hay.includes(w));
+        })
+        .sort((a, b) => Number(a.rate) - Number(b.rate))
+        .slice(0, 40)
+        .map((v) => ({ id: v.service, name: v.name, category: v.category, rate: Number(v.rate), min: Number(v.min), max: Number(v.max), type: v.type || 'Default', refill: !!v.refill }));
+      return { total: list.length, found };
+    }
+    case 'store/services': {
+      const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
+      return { services: list.map((v) => ({ ...serviceView(v), active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate })) };
+    }
+    case 'store/add': {
+      const providerServiceId = Number(body.providerServiceId);
+      const pointsPer1000 = round3(Number(body.price));
+      const min = Math.floor(Number(body.min)), max = Math.floor(Number(body.max));
+      const name = String(body.name || '').trim();
+      const category = CATEGORIES.includes(body.category) ? body.category : 'أخرى';
+      if (!providerServiceId) throw new ApiError('رقم الخدمة باللوحة مطلوب', 422);
+      if (!name) throw new ApiError('اكتب اسم الخدمة', 422);
+      if (!(pointsPer1000 > 0)) throw new ApiError('سعر النقاط لكل 1000 لازم يكون أكبر من صفر', 422);
+      if (!(min >= 1) || !(max >= min)) throw new ApiError('الحد الأدنى والأعلى غلط', 422);
+      await c.services.insertOne({
+        providerServiceId, name, category, desc: String(body.desc || '').trim().slice(0, 200), pointsPer1000, min, max,
+        providerRate: Number(body.rate) || null, telegramOnly: body.telegramOnly !== false, active: true, sort: Date.now(), createdAt: t, updatedAt: t,
+      });
+      return { ok: true };
+    }
+    case 'store/update': {
+      const $set = { updatedAt: t };
+      if (body.active !== undefined) $set.active = !!body.active;
+      if (body.price !== undefined) {
+        const p = round3(Number(body.price));
+        if (!(p > 0)) throw new ApiError('السعر لازم يكون أكبر من صفر', 422);
+        $set.pointsPer1000 = p;
+      }
+      await c.services.updateOne({ _id: oid(body.id) }, { $set });
+      return { ok: true };
+    }
+    case 'store/delete': {
+      await c.services.deleteOne({ _id: oid(body.id) });
+      return { ok: true };
+    }
+    case 'store/orders': {
+      const list = await c.orders.find({}).sort({ createdAt: -1 }).limit(40).toArray();
+      return { orders: list.map((o) => ({ ...orderView(o), user: o.telegramId, error: o.error || null })) };
+    }
+    default:
+      throw new ApiError('Not found', 404, 'NOT_FOUND');
+  }
+}
+
+// ---------- cron: follow orders, refund what wasn't delivered, tell the member
+export async function runOrders({ env, c }) {
+  if (!env.SMM_API_KEY) return;
+  const open = await c.orders.find({ status: 'processing', providerOrderId: { $ne: null } }).sort({ updatedAt: 1 }).limit(100).toArray();
+  if (!open.length) return;
+  let res;
+  try {
+    res = await panel(env, 'status', { orders: open.map((o) => o.providerOrderId).join(',') });
+  } catch { return; }
+  if (!res || typeof res !== 'object') return;
+  for (const o of open) {
+    const st = res[o.providerOrderId];
+    if (!st || st.error) {
+      await c.orders.updateOne({ _id: o._id }, { $set: { updatedAt: new Date() } });
+      continue;
+    }
+    const status = panelStatus(st.status);
+    const remains = Math.max(0, Math.min(o.quantity, Number(st.remains) || 0));
+    if (status === 'processing') {
+      await c.orders.updateOne({ _id: o._id }, { $set: { remains, updatedAt: new Date() } });
+      continue;
+    }
+    // Finished: move it out of "processing" once, then refund and notify.
+    const refund = status === 'canceled' ? o.cost : status === 'partial' ? round3((o.cost * remains) / o.quantity) : 0;
+    const done = await c.orders.updateOne({ _id: o._id, status: 'processing' }, { $set: { status, remains, refunded: refund, updatedAt: new Date() } });
+    if (!done.modifiedCount) continue;
+    if (refund > 0) await addPoints(c, o.telegramId, refund, `استرجاع: ${o.serviceName}${status === 'partial' ? ' (جزئي)' : ''}`);
+    const msg = status === 'completed'
+      ? `✅ اكتمل طلبك: <b>${escapeHtml(o.serviceName)}</b> × ${o.quantity}`
+      : status === 'partial'
+        ? `⚠️ طلبك <b>${escapeHtml(o.serviceName)}</b> اكتمل جزئياً، ورجعتلك <b>${refund}</b> نقطة عن الباقي.`
+        : `❌ انلغى طلبك <b>${escapeHtml(o.serviceName)}</b> ورجعتلك <b>${refund}</b> نقطة.`;
+    await sendMessage(env, c, o.telegramId, msg);
+  }
+}
+

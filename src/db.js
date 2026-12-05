@@ -16,6 +16,8 @@ export function cols(db) {
     captcha: db.collection('mfcaptcha'),
     starts: db.collection('mftaskstarts'),
     broadcasts: db.collection('mfbroadcasts'),
+    services: db.collection('mfservices'),
+    orders: db.collection('mforders'),
   };
 }
 
@@ -29,6 +31,8 @@ export async function ensureIndexes(c) {
     c.starts.createIndex({ telegramId: 1, task: 1 }, { unique: true }),
     c.usertasks.createIndex({ telegramId: 1 }),
     c.referrals.createIndex({ referrerTelegramId: 1, status: 1 }),
+    c.orders.createIndex({ telegramId: 1, createdAt: -1 }),
+    c.orders.createIndex({ status: 1, updatedAt: 1 }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -43,6 +47,8 @@ export const DEFAULT_SETTINGS = {
   adsgram_block_id: '',
   link_task_wait: '10',
   news_channel: '',
+  store_enabled: '1',
+  store_daily_limit: '10',
 };
 
 /** Settings of the new bot; the first time they're seeded from the old bot's settings. */
