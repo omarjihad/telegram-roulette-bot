@@ -21,7 +21,7 @@ export async function handle(request, env, db) {
   const url = new URL(request.url);
   const path = url.pathname;
   const c = cols(db);
-  const x = { env, c };
+  const x = { env, c, db };
   try {
     await ensureIndexes(c);
 

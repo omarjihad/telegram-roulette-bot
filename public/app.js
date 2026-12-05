@@ -404,7 +404,17 @@
         ${bc.last && bc.last.status === 'running' ? '<button class="btn btn-danger" id="bcStop">⛔ إيقاف الإذاعة</button>' : ''}
       </div></details>
 
-      ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>` : ''}
+      ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>
+      <details class="card"><summary>♻️ تصفير البوت</summary><div class="inner">
+        <p class="muted">الأعضاء يبقون مثل ما هم. اختار شنو يتصفّر. قبل التصفير تنحفظ نسخة من الأرقام القديمة بالقاعدة (جداول mfbackup).</p>
+        <form id="fReset" class="inner" style="padding:0">
+          <label class="row"><span>💰 النقاط + السجل + الدخول اليومي</span><input type="checkbox" name="points" checked></label>
+          <label class="row"><span>👥 الإحالات (الدعوات)</span><input type="checkbox" name="referrals" checked></label>
+          <label class="row"><span>🎯 المهام المنجزة (يكدرون يسوونها من جديد)</span><input type="checkbox" name="tasks" checked></label>
+          <label class="field">للتأكيد اكتب كلمة: تصفير<input name="confirm" autocomplete="off"></label>
+          <button class="btn btn-danger">♻️ صفّر</button>
+        </form>
+      </div></details>` : ''}
     `);
 
     const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { notify('error'); toast(e.message, true); } finally { if (btn) btn.disabled = false; } };
@@ -454,6 +464,20 @@
         form('admBox').querySelectorAll('[data-adel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/admins/delete', { id: b.dataset.adel }); drawAdmins(); })));
       };
       drawAdmins().catch(() => {});
+      form('fReset').onsubmit = (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const body = { points: f.points.checked, referrals: f.referrals.checked, tasks: f.tasks.checked, confirm: f.confirm.value };
+        if (!body.points && !body.referrals && !body.tasks) return toast('اختار شي واحد على الأقل', true);
+        const run = () => busy(e.submitter, async () => {
+          await api('admin/reset', body);
+          notify('success');
+          toast('✅ تم التصفير');
+          await refreshMe();
+          pageAdmin();
+        });
+        if (TG && TG.showConfirm) TG.showConfirm('متأكد؟ التصفير يشمل كل الأعضاء.', (ok) => ok && run()); else run();
+      };
     }
   }
 

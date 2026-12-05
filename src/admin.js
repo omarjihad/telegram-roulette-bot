@@ -195,6 +195,40 @@ export async function handleAdmin(x, path, body, auth) {
       return { ok: true };
     }
 
+    // ---------- fresh start (owner only): members stay, the chosen counters go to zero
+    case 'reset': {
+      if (role !== 'owner') throw new ApiError('المالك بس يكدر يصفّر البوت', 403);
+      if (String(body.confirm || '').trim() !== 'تصفير') throw new ApiError('اكتب كلمة: تصفير', 422);
+      const backup = (name) => x.db.collection(name);
+      const at = new Date();
+      const copy = async (from, to) => {
+        const docs = await from.find({}).toArray();
+        if (docs.length) await backup(to).insertMany(docs.map(({ _id, ...d }) => ({ ...d, oldId: _id, backupAt: at })));
+        return docs.length;
+      };
+      const done = {};
+      if (body.points) {
+        // Keep a copy of every balance first, so nothing is lost for good.
+        const users = await c.users.find({}).project({ telegramId: 1, spinPoints: 1, dailyStreakDay: 1, dailyLastClaimAt: 1 }).toArray();
+        if (users.length) await backup('mfbackup_points').insertMany(users.map(({ _id, ...d }) => ({ ...d, backupAt: at })));
+        await copy(c.ledger, 'mfbackup_pointlogs');
+        await c.users.updateMany({}, { $set: { spinPoints: 0, spinPointsSpent: 0, dailyStreakDay: 0, dailyLastClaimAt: null, mfAdCount: 0, mfAdDay: null } });
+        await c.ledger.deleteMany({});
+        done.points = users.length;
+      }
+      if (body.referrals) {
+        done.referrals = await copy(c.referrals, 'mfbackup_referrals');
+        await c.referrals.deleteMany({});
+        await c.users.updateMany({}, { $set: { referredBy: null, referralMilestoneClaims: 0 } });
+      }
+      if (body.tasks) {
+        done.tasks = await copy(c.usertasks, 'mfbackup_usertasks');
+        await c.usertasks.deleteMany({});
+        await c.starts.deleteMany({});
+      }
+      return { ok: true, done };
+    }
+
     default:
       throw new ApiError('Not found', 404, 'NOT_FOUND');
   }
