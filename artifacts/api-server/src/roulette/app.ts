@@ -16,6 +16,7 @@ import { getShareImage } from './controllers/adminSystem.controller';
 import { getShowcase } from './controllers/showcase.controller';
 import { env } from './config/env';
 import { getAdsgramReward } from './controllers/games.controller';
+import { getMigrationExport } from './controllers/migration.controller';
 import { postInternalIdentity, postInternalKill, postInternalLeaders, postInternalRecord } from './controllers/battleInternal.controller';
 import { getExchangeImageFile } from './controllers/exchange.controller';
 import { getProofMediaFile, getProofs } from './controllers/proofs.controller';
@@ -65,6 +66,8 @@ export function createApp() {
   app.get('/api/proofs/media/:postId/:index', getProofMediaFile);
   // Adsgram calls this server-to-server (no Telegram initData); guarded by ADSGRAM_REWARD_KEY.
   app.get('/api/adsgram/reward', getAdsgramReward);
+  // One-time export for the move to Cloudflare (off unless MIGRATION_KEY is set).
+  app.get('/api/migration/export', getMigrationExport);
   // The MF Battle game server on Cloudflare (server-to-server, guarded by BATTLE_INTERNAL_KEY).
   app.post('/api/battle-internal/identity', postInternalIdentity);
   app.post('/api/battle-internal/kill', postInternalKill);
