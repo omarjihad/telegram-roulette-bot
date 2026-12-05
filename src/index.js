@@ -41,8 +41,11 @@ export default {
     }
     const path = new URL(request.url).pathname;
     if (path === '/tg' && request.method === 'POST') {
-      // Answer Telegram at once; the update is handled in the background.
-      ctx.waitUntil(app(env).fetch(request).catch((e) => console.error('tg', e)));
+      // Read the update first (a request body can't be read after the response is sent),
+      // then answer Telegram at once and handle the update in the background.
+      const body = await request.text();
+      const forward = new Request(request.url, { method: 'POST', headers: request.headers, body });
+      ctx.waitUntil(app(env).fetch(forward).catch((e) => console.error('tg', e)));
       return new Response('ok');
     }
     if (path.startsWith('/api/') || path === '/setup') return app(env).fetch(request);
