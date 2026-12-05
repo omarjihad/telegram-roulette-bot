@@ -206,7 +206,7 @@ export async function handleApi(x, path, body, auth) {
     }
 
     default:
-      throw new ApiError('Not found', 404, 'NOT_FOUND');
+      throw new ApiError(`أمر غير معروف (${path}): حدّث البوت وجرّب مرة ثانية`, 404, 'NOT_FOUND');
   }
 }
 

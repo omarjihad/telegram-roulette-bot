@@ -113,7 +113,7 @@ export async function handleStore(x, path, body, user, s) {
     }
 
     default:
-      throw new ApiError('Not found', 404, 'NOT_FOUND');
+      throw new ApiError(`أمر غير معروف (${path}): حدّث البوت وجرّب مرة ثانية`, 404, 'NOT_FOUND');
   }
 }
 
@@ -235,7 +235,7 @@ export async function handleStoreAdmin(x, path, body) {
       return { orders: list.map((o) => ({ ...orderView(o), user: o.telegramId, error: o.error || null })) };
     }
     default:
-      throw new ApiError('Not found', 404, 'NOT_FOUND');
+      throw new ApiError(`أمر غير معروف (${path}): حدّث البوت وجرّب مرة ثانية`, 404, 'NOT_FOUND');
   }
 }
 
