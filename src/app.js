@@ -1,6 +1,6 @@
 // Request router. Runs inside the Durable Object that keeps the MongoDB connection open.
 import { addPoints, cols, ensureIndexes, getSettings } from './db.js';
-import { verifyInitData, tg } from './tg.js';
+import { appUrl as fixAppUrl, verifyInitData, tg } from './tg.js';
 import { ApiError, creditAd, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
@@ -28,7 +28,7 @@ export async function handle(request, env, db) {
     if (path === '/tg' && request.method === 'POST') {
       if (!sameSecret(request.headers.get('x-telegram-bot-api-secret-token'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
       const update = await request.json();
-      await handleUpdate(x, update, env.APP_URL || url.origin + '/').catch((e) => console.error('update', e));
+      await handleUpdate(x, update, fixAppUrl(env, url.origin)).catch((e) => console.error('update', e));
       return new Response('ok');
     }
 
@@ -82,7 +82,7 @@ async function runBroadcast({ env, c }) {
     if (b.createdBy) await tg(env, 'sendMessage', { chat_id: b.createdBy, text: `✅ خلصت الإذاعة: وصلت لـ ${b.sent} مستخدم، وفشلت ${b.failed}.` });
     return;
   }
-  const appUrl = env.APP_URL || null;
+  const appUrl = fixAppUrl(env, null);
   const sent = await Promise.all(users.map((u) => tg(env, 'sendMessage', {
     chat_id: u.telegramId, text: b.text, parse_mode: 'HTML', disable_web_page_preview: true,
     ...(appUrl ? { reply_markup: { inline_keyboard: [[{ text: '🚀 فتح البوت', web_app: { url: appUrl } }]] } } : {}),

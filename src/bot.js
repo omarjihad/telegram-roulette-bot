@@ -1,7 +1,7 @@
 // Telegram webhook: /start, invites and join/leave events.
 import { displayName, getSettings, upsertUser } from './db.js';
 import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
-import { escapeHtml, sendMessage, tg } from './tg.js';
+import { appUrl as fixAppUrl, escapeHtml, sendMessage, tg } from './tg.js';
 
 export async function webhookSecret(env) {
   if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
@@ -10,7 +10,7 @@ export async function webhookSecret(env) {
 }
 
 function openButton(appUrl, text = '🚀 فتح البوت') {
-  return { reply_markup: { inline_keyboard: [[{ text, web_app: { url: appUrl } }]] } };
+  return appUrl ? { reply_markup: { inline_keyboard: [[{ text, web_app: { url: appUrl } }]] } } : {};
 }
 
 const IN = new Set(['creator', 'administrator', 'member', 'restricted']);
@@ -31,11 +31,17 @@ export async function handleUpdate(x, update, appUrl) {
     if (s.maintenance === '1' && Number(env.OWNER_ID) !== user.telegramId) {
       return sendMessage(env, c, msg.chat.id, '🔧 البوت بالصيانة حالياً، ارجع بعد شوية.');
     }
-    return sendMessage(env, c, msg.chat.id,
+    const welcome =
       `أهلاً <b>${escapeHtml(displayName(user))}</b> 👋\n\n` +
       '🎯 سوِّ المهام واجمع نقاط\n🔥 ادخل كل يوم واستلم جائزتك\n👥 ادعُ أصدقاءك وخذ نقاط عن كل واحد\n\n' +
-      '🚀 وقريباً تكدر تموّل قناتك بنقاطك!',
-      openButton(appUrl));
+      '🚀 وقريباً تكدر تموّل قناتك بنقاطك!';
+    const res = await sendMessage(env, c, msg.chat.id, welcome, openButton(appUrl));
+    // If the button is refused (bad APP_URL), still answer without it.
+    if (!res.ok && res.error_code === 400) {
+      console.error('start reply refused:', res.description);
+      await sendMessage(env, c, msg.chat.id, welcome);
+    }
+    return res;
   }
 
   // The user blocked / unblocked the bot.
@@ -59,7 +65,7 @@ export async function handleUpdate(x, update, appUrl) {
 
 /** Points the bot at this worker and sets the menu button. Opened once from the browser. */
 export async function setupBot(env, origin) {
-  const appUrl = env.APP_URL || origin + '/';
+  const appUrl = fixAppUrl(env, origin);
   const results = {};
   results.webhook = await tg(env, 'setWebhook', {
     url: origin + '/tg',

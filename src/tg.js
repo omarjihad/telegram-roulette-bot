@@ -14,6 +14,15 @@ export async function tg(env, method, body = {}) {
   }
 }
 
+/** The Mini App address as https://…/ even if APP_URL was typed without https:// or the slash. */
+export function appUrl(env, origin) {
+  let u = String(env.APP_URL || '').trim();
+  if (!u) return origin && origin.startsWith('https://') && !origin.includes('internal') ? origin + '/' : null;
+  u = u.replace(/^http:\/\//i, 'https://');
+  if (!/^https:\/\//i.test(u)) u = 'https://' + u;
+  return u.endsWith('/') ? u : u + '/';
+}
+
 export const botId = (env) => Number(String(env.BOT_TOKEN || '').split(':')[0]);
 
 /** Sends a message; marks the user as having blocked the bot on 403. */
