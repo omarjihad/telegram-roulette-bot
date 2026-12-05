@@ -1,5 +1,5 @@
 # MF bot (points, tasks, invites) on Cloudflare, using your existing MongoDB Atlas database.
-name = "mf-funding"
+name = "telegram-roulette-bot"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 compatibility_flags = ["nodejs_compat"]
