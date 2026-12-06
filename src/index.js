@@ -30,7 +30,9 @@ export class MongoApp extends DurableObject {
 
 function app(env) {
   // Put the object near your Atlas cluster (weur = Western Europe, eeur = Eastern Europe, me = Middle East, enam = US East).
-  const id = env.APP.idFromName('main');
+  // One object per deployed version: after every deploy requests go to a fresh object running the new code.
+  const version = env.CF_VERSION && env.CF_VERSION.id ? env.CF_VERSION.id : 'dev';
+  const id = env.APP.idFromName('main:' + version);
   return env.APP.get(id, { locationHint: env.LOCATION_HINT || 'weur' });
 }
 

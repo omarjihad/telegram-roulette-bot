@@ -1,5 +1,5 @@
 // Mini App API for members. Every call is signed with Telegram initData.
-import { addPoints, baghdadDay, displayName, getSettings, isAdmin, ms, now, oid, round3, upsertUser } from './db.js';
+import { addPoints, displayName, getSettings, isAdmin, ms, now, oid, round3, upsertUser } from './db.js';
 import { chatUrl, missingForcedChats, newCaptcha, parseRefToken, qualifyReferral, refLink, registerReferral } from './logic.js';
 import { checkMember } from './tg.js';
 import { handleStore } from './store.js';
@@ -24,11 +24,6 @@ function dailyState(user, s) {
   return { rewards, day: canClaim ? nextDay : Math.min(cur, rewards.length) || 1, canClaim, nextAt: canClaim ? null : last + DAY };
 }
 
-function adsState(user, s) {
-  const used = user.mfAdDay === baghdadDay() ? Number(user.mfAdCount) || 0 : 0;
-  const limit = Number(s.ad_daily_limit) || 0;
-  return { blockId: s.adsgram_block_id || null, reward: Number(s.ad_reward) || 0, left: Math.max(0, limit - used), limit };
-}
 
 export function taskView(t) {
   const url = t.taskType === 'folder' ? t.folderLink : t.taskType === 'link' ? t.url : chatUrl(t.chatId, t.inviteLink);
@@ -74,7 +69,6 @@ export async function handleApi(x, path, body, auth) {
         user: { id: user.telegramId, name: displayName(user), firstName: user.firstName, username: user.username, photo: user.photoUrl || null, points: round3(user.spinPoints) },
         stats: { refs, tasks },
         daily: dailyState(user, s),
-        ads: adsState(user, s),
         refLink: refLink(env, user),
         newsChannel: s.news_channel || null,
       };
@@ -121,7 +115,7 @@ export async function handleApi(x, path, body, auth) {
       const done = new Set(mine.filter((u) => !u.isRevoked).map((u) => String(u.task)));
       const list = tasks.map((t) => ({ ...taskView(t), done: done.has(String(t._id)) })).sort((a, b) => a.done - b.done);
       const fund = s.fund_enabled === '1' ? await openCampaigns(c, user, 15) : [];
-      return { tasks: list, fund, linkWait: Number(s.link_task_wait) || 10, ads: adsState(user, s) };
+      return { tasks: list, fund, linkWait: Number(s.link_task_wait) || 10 };
     }
 
     case 'tasks/start': {
@@ -164,14 +158,6 @@ export async function handleApi(x, path, body, auth) {
       if (!ok) throw new ApiError('أخذت نقاط هاي المهمة من قبل', 409, 'ALREADY');
       await addPoints(c, user.telegramId, reward, `مهمة: ${task.title}`);
       return { ok: true, reward };
-    }
-
-    case 'ads/claim': {
-      // Only used when ADSGRAM_REWARD_KEY isn't set (Adsgram's server callback is safer).
-      if (env.ADSGRAM_REWARD_KEY) return { ok: true, viaCallback: true };
-      const { user, s } = await requireUser(x, auth);
-      if (user.mfAdLast && now() - user.mfAdLast < 15000) throw new ApiError('شوية شوية 🙂', 429, 'SLOW');
-      return creditAd(c, user, s);
     }
 
     case 'referrals': {
@@ -224,18 +210,4 @@ export async function handleApi(x, path, body, auth) {
     default:
       throw new ApiError(`أمر غير معروف (${path}): حدّث البوت وجرّب مرة ثانية`, 404, 'NOT_FOUND');
   }
-}
-
-/** One watched ad = points, up to the daily limit. */
-export async function creditAd(c, user, s) {
-  const today = baghdadDay();
-  const limit = Number(s.ad_daily_limit) || 0;
-  const reward = round3(Number(s.ad_reward) || 0);
-  let r = await c.users.updateOne({ _id: user._id, mfAdDay: today, mfAdCount: { $lt: limit } }, { $inc: { mfAdCount: 1 }, $set: { mfAdLast: now() } });
-  if (!r.modifiedCount && limit > 0) {
-    r = await c.users.updateOne({ _id: user._id, mfAdDay: { $ne: today } }, { $set: { mfAdDay: today, mfAdCount: 1, mfAdLast: now() } });
-  }
-  if (!r.modifiedCount) throw new ApiError('خلصت إعلانات اليوم، ارجع باچر', 429, 'LIMIT');
-  await addPoints(c, user.telegramId, reward, 'مشاهدة إعلان');
-  return { ok: true, reward };
 }

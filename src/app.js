@@ -1,7 +1,7 @@
 // Request router. Runs inside the Durable Object that keeps the MongoDB connection open.
-import { addPoints, cols, ensureIndexes, getSettings } from './db.js';
+import { addPoints, cols, ensureIndexes } from './db.js';
 import { appUrl as fixAppUrl, verifyInitData, tg } from './tg.js';
-import { ApiError, creditAd, handleApi } from './api.js';
+import { ApiError, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
 import { runOrders } from './store.js';
@@ -17,6 +17,8 @@ function sameSecret(a, b) {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
+
+export const versionOf = (env) => (env.CF_VERSION && env.CF_VERSION.id ? String(env.CF_VERSION.id).slice(0, 8) : 'dev');
 
 export async function handle(request, env, db) {
   const url = new URL(request.url);
@@ -36,7 +38,7 @@ export async function handle(request, env, db) {
     if (path === '/setup') {
       if (!env.SETUP_KEY || !sameSecret(url.searchParams.get('key'), env.SETUP_KEY)) return json({ ok: false, error: 'wrong key' }, 403);
       const users = await c.users.countDocuments({});
-      return json({ ok: true, mongodb: `connected · ${users} users`, ...(await setupBot(env, url.origin)) });
+      return json({ ok: true, version: versionOf(env), mongodb: `connected · ${users} users`, ...(await setupBot(env, url.origin)) });
     }
 
     if (path === '/__cron') {
@@ -46,21 +48,13 @@ export async function handle(request, env, db) {
       return new Response('ok');
     }
 
-    // Adsgram reward callback: /api/adsgram/reward?userid=[userId]&key=ADSGRAM_REWARD_KEY
-    if (path === '/api/adsgram/reward') {
-      if (!env.ADSGRAM_REWARD_KEY || !sameSecret(url.searchParams.get('key'), env.ADSGRAM_REWARD_KEY)) return json({ ok: false }, 403);
-      const user = await c.users.findOne({ telegramId: Number(url.searchParams.get('userid')) });
-      if (!user || user.isBanned) return json({ ok: false }, 404);
-      try { return json(await creditAd(c, user, await getSettings(c))); } catch (e) { return json({ ok: false, error: e.message }); }
-    }
-
     if (path.startsWith('/api/') && request.method === 'POST') {
       const auth = await verifyInitData(env, request.headers.get('x-init-data'));
       if (!auth) return json({ ok: false, code: 'AUTH', message: 'افتح البوت من تيليجرام' }, 401);
       const body = await request.json().catch(() => ({}));
       const sub = path.slice(5);
       const data = sub.startsWith('admin/') ? await handleAdmin(x, sub.slice(6), body, auth) : await handleApi(x, sub, body, auth);
-      return json({ ok: true, ...data });
+      return json({ ok: true, v: versionOf(env), ...data });
     }
 
     return json({ ok: false, code: 'NOT_FOUND' }, 404);

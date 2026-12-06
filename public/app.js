@@ -11,6 +11,10 @@
   let tab = new URLSearchParams(location.search).get('tab') || 'home';
   let timers = [];
 
+  // Show any unexpected error instead of a button that silently does nothing.
+  window.addEventListener('error', (e) => { try { toast('⚠️ خطأ: ' + (e.message || 'غير معروف'), true); } catch (_) {} });
+  window.addEventListener('unhandledrejection', (e) => { try { toast('⚠️ ' + ((e.reason && e.reason.message) || 'صار خطأ'), true); } catch (_) {} });
+
   // ---------- helpers
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
@@ -231,11 +235,6 @@
     let data;
     try { data = await api('tasks'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'tasks') return;
-    const ad = data.ads;
-    const adHtml = ad.blockId && ad.limit > 0 ? `
-      <div class="task"><div class="task-ico ad">📺</div><div class="task-main"><strong>شاهد إعلان</strong>
-        <span class="reward">+${fmt(ad.reward)} نقطة</span> <span class="muted">· باقي ${ad.left} من ${ad.limit} اليوم</span></div>
-        <div class="task-btns"><button class="btn btn-primary btn-sm" id="adBtn" ${ad.left ? '' : 'disabled'}>شاهد</button></div></div>` : '';
     const list = data.tasks.map((t) => {
       const ico = t.type === 'link' ? '🔗' : t.type === 'folder' ? '📁' : '📢';
       const go = t.type === 'link' ? 'افتح' : t.type === 'folder' ? 'أضف' : 'اشترك';
@@ -248,9 +247,9 @@
     }).join('');
     const fundList = data.fund || [];
     render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p>
-      ${adHtml}${list}
+      ${list}
       ${fundList.length ? `<h3 class="sec-title">📈 قنوات ممولة</h3>${joinRows(fundList)}` : ''}
-      ${!list && !adHtml && !fundList.length ? '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>' : ''}
+      ${!list && !fundList.length ? '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>' : ''}
       ${data.tasks.length ? '<p class="muted" style="text-align:center">⚠️ إذا غادرت القناة بعد ما تاخذ النقاط، تنخصم منك.</p>' : ''}`);
 
     const byId = Object.fromEntries(data.tasks.map((t) => [t.id, t]));
@@ -271,35 +270,7 @@
       } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
     }));
     bindJoins(fundList, pageTasks);
-    const adBtn = document.getElementById('adBtn');
-    if (adBtn) adBtn.onclick = () => showAd(ad, adBtn);
   }
-
-  function loadScript(src) {
-    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-  }
-  async function showAd(ad, btn) {
-    btn.disabled = true;
-    try {
-      if (!window.Adsgram) await loadScript('https://sad.adsgram.ai/js/sad.min.js');
-      const ctl = window.Adsgram.init({ blockId: String(ad.blockId) });
-      const res = await ctl.show();
-      if (res && res.done) {
-        const before = me.user.points;
-        const r = await api('ads/claim');
-        if (r.viaCallback) {
-          // Adsgram tells our server directly; give it a moment.
-          await new Promise((s) => setTimeout(s, 2500));
-          await refreshMe();
-          toast(me.user.points > before ? `🎉 انضافت ${fmt(me.user.points - before)} نقطة` : 'تم! النقاط توصل خلال ثواني');
-        } else { notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`); }
-      }
-    } catch (e) {
-      toast(e && e.message ? e.message : 'ماكو إعلان هسه، جرّب بعدين', true);
-    }
-    pageTasks();
-  }
-
 
   // ---------- store (funding)
   const ORDER_STATUS = { pending: ['⏳', 'بالانتظار'], processing: ['⏳', 'قيد التنفيذ'], completed: ['✅', 'اكتمل'], partial: ['⚠️', 'جزئي'], canceled: ['❌', 'ملغي'], failed: ['❌', 'فشل'] };
@@ -313,7 +284,7 @@
     const list = d.services.filter((v) => v.category === storeCat);
     render(`<h1 class="page-title">⚡ الرشق</h1><p class="page-sub">اصرف نقاطك على قناتك: اختار الخدمة، حط الرابط والكمية.</p>
       <div class="card balance-bar"><span>رصيدك</span><b>${fmt(d.points)} نقطة</b></div>
-      ${d.stars.enabled ? `<button class="btn btn-primary" id="starsBtn">⭐ اشحن نقاط بالنجوم</button>` : ''}
+      ${d.stars && d.stars.enabled ? `<button class="btn btn-primary" id="starsBtn">⭐ اشحن نقاط بالنجوم</button>` : ''}
       ${!d.open ? '<div class="card" style="border-color:rgba(239,68,68,.5)">⛔ الرشق متوقف مؤقتاً، ارجع بعد شوية.</div>' : ''}
       ${d.services.length ? `<div class="chips">${d.categories.map((k) => `<button class="chip-btn ${k === storeCat ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
       ${list.map((v) => `<button class="svc" data-svc="${v.id}">
@@ -329,9 +300,49 @@
     $page.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { haptic(); orderSheet(byId[b.dataset.svc], d); }));
     const sb = document.getElementById('starsBtn');
     if (sb) sb.onclick = () => { haptic(); starsSheet(d.stars); };
-    if (openStarsNext) { openStarsNext = false; if (d.stars.enabled) starsSheet(d.stars); else toast('الشحن بالنجوم متوقف حالياً', true); }
+    if (openStarsNext) { openStarsNext = false; if (d.stars && d.stars.enabled) starsSheet(d.stars); else toast('الشحن بالنجوم متوقف حالياً', true); }
   }
 
+  function orderSheet(v, d) {
+    const cost = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
+    const presets = [v.min, 100, 500, 1000, 5000, 10000].filter((q, i, a) => q >= v.min && q <= v.max && a.indexOf(q) === i).slice(0, 5);
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet">
+      <div class="sheet-head"><strong>${esc(v.name)}</strong><button class="x" data-x>✕</button></div>
+      <p class="muted" style="margin:0">${fmt(v.price)} نقطة لكل 1000 · من ${fmt(v.min)} إلى ${fmt(v.max)}</p>
+      <label class="field">الرابط (قناة عامة أو منشور)<input id="oLink" inputmode="url" placeholder="https://t.me/..." dir="ltr"></label>
+      <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${presets.includes(1000) ? 1000 : v.min}"></label>
+      <div class="chips">${presets.map((q) => `<button class="chip-btn" data-q="${q}">${fmt(q)}</button>`).join('')}</div>
+      <div class="card balance-bar"><span>الكلفة</span><b id="oCost"></b></div>
+      <p class="muted" id="oBal" style="margin:0"></p>
+      <button class="btn btn-primary" id="oGo">🚀 اطلب الآن</button>
+    </div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
+    const q = wrap.querySelector('#oQty'), go = wrap.querySelector('#oGo');
+    const upd = () => {
+      const n = Math.floor(Number(q.value) || 0), c = cost(n);
+      wrap.querySelector('#oCost').textContent = `${fmt(c)} نقطة`;
+      const ok = n >= v.min && n <= v.max, enough = d.points >= c;
+      wrap.querySelector('#oBal').textContent = !ok ? `الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}` : enough ? `يبقى برصيدك ${fmt(Math.round((d.points - c) * 1000) / 1000)} نقطة` : `نقاطك ما تكفي (عندك ${fmt(d.points)})`;
+      go.disabled = !ok || !enough || !d.open;
+    };
+    q.oninput = upd;
+    wrap.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { q.value = b.dataset.q; upd(); }));
+    upd();
+    go.onclick = async () => {
+      const link = wrap.querySelector('#oLink').value.trim();
+      if (!/^https?:\/\//i.test(link)) return toast('حط الرابط أولاً', true);
+      go.disabled = true;
+      try {
+        const r = await api('store/order', { service: v.id, link, quantity: Math.floor(Number(q.value)) });
+        notify('success'); close(); toast(`🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
+        refreshMe(); pageStore();
+      } catch (e) { notify('error'); toast(e.message, true); go.disabled = false; }
+    };
+  }
   // ---------- Telegram Stars top-up
   let openStarsNext = false;
   function starsSheet(st) {
@@ -529,7 +540,7 @@
       </div>
       ${owner ? `<details class="card"><summary>⚖️ نظام النقاط المقترح</summary><div class="inner">
         <p class="muted" style="line-height:1.9">نظام يخلي رصيد اللوحة يطول ويربحك:<br>
-        • الدخول اليومي: 0.1 → 0.8 (2 نقطة بالأسبوع)<br>• الإعلان: 0.05 نقطة، 10 باليوم<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
+        • الدخول اليومي: 0.1 → 0.8 (2 نقطة بالأسبوع)<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
         • الرشق: 5 طلبات باليوم، والأسعار = كلفة اللوحة × 600<br>• النجمة = نقطة (تربحك تقريباً 8 أضعاف كلفة الرشق)<br>
         <b>انطبق تلقائياً أول مرة اشتغل التحديث.</b> الزر يرجعه إذا غيّرت شي.</p>
         <label class="row"><span>رجّع نقاط كل المهام إلى 0.25 وسعّر الخدمات من جديد</span><input type="checkbox" id="ecoTasks" checked></label>
@@ -571,10 +582,7 @@
           <div class="two">
             <label class="field">نقاط كل دعوة<input name="referral_reward" type="number" step="0.001" value="${esc(s.referral_reward)}"></label>
             <label class="field">انتظار مهمة الرابط (ثانية)<input name="link_task_wait" type="number" value="${esc(s.link_task_wait)}"></label>
-            <label class="field">نقاط الإعلان<input name="ad_reward" type="number" step="0.001" value="${esc(s.ad_reward)}"></label>
-            <label class="field">إعلانات باليوم<input name="ad_daily_limit" type="number" value="${esc(s.ad_daily_limit)}"></label>
           </div>
-          <label class="field">Adsgram Block ID (فارغ = بدون إعلانات)<input name="adsgram_block_id" value="${esc(s.adsgram_block_id)}"></label>
           <label class="field">جوائز الدخول اليومي (مفصولة بفاصلة)<input name="daily_rewards" value="${esc(s.daily_rewards)}"></label>
           <label class="field">قناة الأخبار (تطلع بالرئيسية)<input name="news_channel" value="${esc(s.news_channel)}" placeholder="@channel"></label>
           <div class="two">

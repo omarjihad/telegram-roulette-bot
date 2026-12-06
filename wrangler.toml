@@ -20,6 +20,10 @@ class_name = "MongoApp"
 tag = "v1"
 new_sqlite_classes = ["MongoApp"]
 
+# Lets the Worker know which deployed version it is (used to always reach the newest code).
+[version_metadata]
+binding = "CF_VERSION"
+
 # Sends broadcasts a little every minute.
 [triggers]
 crons = ["* * * * *"]
@@ -35,4 +39,3 @@ crons = ["* * * * *"]
 #   BOT_TOKEN            the same bot token as before (keeps all members)
 #   MONGODB_URI          the same MongoDB Atlas connection string as before (keeps all data)
 #   SETUP_KEY            any long password; open https://<worker>/setup?key=<SETUP_KEY> once
-#   ADSGRAM_REWARD_KEY   optional; Adsgram reward URL: https://<worker>/api/adsgram/reward?userid=[userId]&key=<ADSGRAM_REWARD_KEY>

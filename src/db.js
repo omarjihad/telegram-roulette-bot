@@ -49,9 +49,6 @@ export const DEFAULT_SETTINGS = {
   maintenance: '0',
   referral_reward: '1',
   daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.8',
-  ad_reward: '0.05',
-  ad_daily_limit: '10',
-  adsgram_block_id: '',
   link_task_wait: '10',
   news_channel: '',
   store_enabled: '1',
@@ -71,8 +68,6 @@ export const DEFAULT_SETTINGS = {
 // 1 point = 1 star (~$0.013 to the owner), and a point buys ~$0.0016 of panel services → ~8× margin.
 export const RECOMMENDED = {
   daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.8',
-  ad_reward: '0.05',
-  ad_daily_limit: '10',
   referral_reward: '1',
   link_task_wait: '15',
   store_daily_limit: '5',
@@ -116,8 +111,6 @@ export async function getSettings(c) {
       _id: 'main',
       ...DEFAULT_SETTINGS,
       maintenance: old && old.maintenanceMode ? '1' : '0',
-      adsgram_block_id: (old && old.adsgramBlockId) || '',
-      ad_reward: String(old && old.adTaskReward != null ? old.adTaskReward : DEFAULT_SETTINGS.ad_reward),
     };
     await c.settings.updateOne({ _id: 'main' }, { $setOnInsert: doc }, { upsert: true });
   }
