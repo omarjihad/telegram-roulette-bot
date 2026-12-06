@@ -19,6 +19,8 @@ export function cols(db) {
     services: db.collection('mfservices'),
     orders: db.collection('mforders'),
     payments: db.collection('mfpayments'),
+    campaigns: db.collection('mfcampaigns'),
+    joins: db.collection('mfjoins'),
   };
 }
 
@@ -35,6 +37,9 @@ export async function ensureIndexes(c) {
     c.orders.createIndex({ telegramId: 1, createdAt: -1 }),
     c.orders.createIndex({ status: 1, updatedAt: 1 }),
     c.payments.createIndex({ chargeId: 1 }, { unique: true }),
+    c.joins.createIndex({ campaignId: 1, telegramId: 1 }, { unique: true }),
+    c.joins.createIndex({ telegramId: 1, chatId: 1 }),
+    c.campaigns.createIndex({ status: 1, createdAt: 1 }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -55,6 +60,11 @@ export const DEFAULT_SETTINGS = {
   stars_rate: '1',            // points per star
   stars_min: '1',
   price_multiplier: '600',    // auto price: points per 1000 = panel cost in $ × this
+  fund_enabled: '1',
+  fund_price: '0.7',          // التمويل: points per real member the channel owner pays
+  fund_reward: '0.5',         // points the member earns for joining (the 0.2 left is the bot's fee)
+  fund_min: '10',
+  fund_max: '5000',
 };
 
 // The recommended points system (one tap in admin). See README for the reasoning.

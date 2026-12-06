@@ -4,6 +4,7 @@ import { chatUrl, missingForcedChats, newCaptcha, parseRefToken, qualifyReferral
 import { checkMember } from './tg.js';
 import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
+import { handleFund, openCampaigns } from './fund.js';
 
 const DAY = 24 * 3600 * 1000;
 export const TASK_TYPES = ['subscription', 'folder', 'link'];
@@ -119,7 +120,8 @@ export async function handleApi(x, path, body, auth) {
       ]);
       const done = new Set(mine.filter((u) => !u.isRevoked).map((u) => String(u.task)));
       const list = tasks.map((t) => ({ ...taskView(t), done: done.has(String(t._id)) })).sort((a, b) => a.done - b.done);
-      return { tasks: list, linkWait: Number(s.link_task_wait) || 10, ads: adsState(user, s) };
+      const fund = s.fund_enabled === '1' ? await openCampaigns(c, user, 15) : [];
+      return { tasks: list, fund, linkWait: Number(s.link_task_wait) || 10, ads: adsState(user, s) };
     }
 
     case 'tasks/start': {
@@ -198,6 +200,14 @@ export async function handleApi(x, path, body, auth) {
       const { user } = await requireUser(x, auth);
       const items = await c.ledger.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(60).toArray();
       return { items: items.map((i) => ({ amount: i.amount, reason: i.reason, created_at: ms(i.createdAt) })) };
+    }
+
+    case 'fund':
+    case 'fund/create':
+    case 'fund/cancel':
+    case 'fund/join': {
+      const { user, s } = await requireUser(x, auth);
+      return handleFund(x, path, body, user, s);
     }
 
     case 'stars/invoice': {

@@ -246,8 +246,11 @@
           <button class="btn btn-secondary btn-sm" data-open="${t.id}">${go}</button>
           <button class="btn btn-primary btn-sm" data-claim="${t.id}">${t.type === 'link' ? 'استلم' : 'تحقق'}</button>`}</div></div>`;
     }).join('');
+    const fundList = data.fund || [];
     render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p>
-      ${adHtml}${list || (adHtml ? '' : '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>')}
+      ${adHtml}${list}
+      ${fundList.length ? `<h3 class="sec-title">📈 قنوات ممولة</h3>${joinRows(fundList)}` : ''}
+      ${!list && !adHtml && !fundList.length ? '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>' : ''}
       ${data.tasks.length ? '<p class="muted" style="text-align:center">⚠️ إذا غادرت القناة بعد ما تاخذ النقاط، تنخصم منك.</p>' : ''}`);
 
     const byId = Object.fromEntries(data.tasks.map((t) => [t.id, t]));
@@ -267,6 +270,7 @@
         refreshMe(); pageTasks();
       } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
     }));
+    bindJoins(fundList, pageTasks);
     const adBtn = document.getElementById('adBtn');
     if (adBtn) adBtn.onclick = () => showAd(ad, adBtn);
   }
@@ -376,53 +380,84 @@
     };
   }
 
-  // ---------- funding (coming later)
-  function pageFund() {
-    render(`<h1 class="page-title">📈 التمويل</h1>
-      <div class="gate" style="min-height:55vh"><div class="big">🛠</div><h2>قريباً</h2><p class="muted">قسم التمويل ينجهّز هسه. تابعنا 🔥</p>
-      <button class="btn btn-secondary" id="toStore">⚡ روح للرشق</button></div>`);
-    document.getElementById('toStore').onclick = () => go('store');
+  // ---------- التمويل: real members exchange
+  let fundTab = 'earn';
+  function joinRows(list) {
+    return list.map((k) => `<div class="task" data-fk="${k.id}">
+      <div class="task-ico">📢</div>
+      <div class="task-main"><strong>${esc(k.title)}</strong><span class="reward">+${fmt(k.reward)} نقطة</span></div>
+      <div class="task-btns"><button class="btn btn-secondary btn-sm" data-fopen="${k.id}">اشترك</button><button class="btn btn-primary btn-sm" data-fjoin="${k.id}">تحقق</button></div></div>`).join('');
+  }
+  function bindJoins(list, after) {
+    const byId = Object.fromEntries(list.map((k) => [k.id, k]));
+    $page.querySelectorAll('[data-fopen]').forEach((b) => (b.onclick = () => { haptic(); openLink(byId[b.dataset.fopen].url); }));
+    $page.querySelectorAll('[data-fjoin]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api('fund/join', { id: b.dataset.fjoin });
+        notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
+        refreshMe(); after();
+      } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; if (e.code === 'DONE' || e.code === 'ALREADY') after(); }
+    }));
   }
 
-  function orderSheet(v, d) {
-    const cost = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
-    const presets = [v.min, 100, 500, 1000, 5000, 10000].filter((q, i, a) => q >= v.min && q <= v.max && a.indexOf(q) === i).slice(0, 5);
-    const wrap = document.createElement('div');
-    wrap.className = 'sheet-wrap';
-    wrap.innerHTML = `<div class="sheet">
-      <div class="sheet-head"><strong>${esc(v.name)}</strong><button class="x" data-x>✕</button></div>
-      <p class="muted" style="margin:0">${fmt(v.price)} نقطة لكل 1000 · من ${fmt(v.min)} إلى ${fmt(v.max)}</p>
-      <label class="field">الرابط (قناة عامة أو منشور)<input id="oLink" inputmode="url" placeholder="https://t.me/..." dir="ltr"></label>
-      <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${presets.includes(1000) ? 1000 : v.min}"></label>
-      <div class="chips">${presets.map((q) => `<button class="chip-btn" data-q="${q}">${fmt(q)}</button>`).join('')}</div>
-      <div class="card balance-bar"><span>الكلفة</span><b id="oCost"></b></div>
-      <p class="muted" id="oBal" style="margin:0"></p>
-      <button class="btn btn-primary" id="oGo">🚀 اطلب الآن</button>
-    </div>`;
-    document.body.appendChild(wrap);
-    const close = () => wrap.remove();
-    wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
-    const q = wrap.querySelector('#oQty'), go = wrap.querySelector('#oGo');
-    const upd = () => {
-      const n = Math.floor(Number(q.value) || 0), c = cost(n);
-      wrap.querySelector('#oCost').textContent = `${fmt(c)} نقطة`;
-      const ok = n >= v.min && n <= v.max, enough = d.points >= c;
-      wrap.querySelector('#oBal').textContent = !ok ? `الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}` : enough ? `يبقى برصيدك ${fmt(Math.round((d.points - c) * 1000) / 1000)} نقطة` : `نقاطك ما تكفي (عندك ${fmt(d.points)})`;
-      go.disabled = !ok || !enough || !d.open;
-    };
-    q.oninput = upd;
-    wrap.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { q.value = b.dataset.q; upd(); }));
-    upd();
-    go.onclick = async () => {
-      const link = wrap.querySelector('#oLink').value.trim();
-      if (!/^https?:\/\//i.test(link)) return toast('حط الرابط أولاً', true);
-      go.disabled = true;
-      try {
-        const r = await api('store/order', { service: v.id, link, quantity: Math.floor(Number(q.value)) });
-        notify('success'); close(); toast(`🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
-        refreshMe(); pageStore();
-      } catch (e) { notify('error'); toast(e.message, true); go.disabled = false; }
-    };
+  async function pageFund() {
+    render(`<h1 class="page-title">📈 التمويل</h1><div class="loader"><span></span></div>`);
+    let d;
+    try { d = await api('fund'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'fund') return;
+    const cfg = d.cfg;
+    const st = { active: ['⏳', 'شغال'], completed: ['✅', 'اكتمل'], canceled: ['⛔', 'ملغي'] };
+    const head = `<h1 class="page-title">📈 التمويل</h1><p class="page-sub">أعضاء حقيقيين: ناس تشترك بقناتك حتى تاخذ نقاط.</p>
+      <div class="chips"><button class="chip-btn ${fundTab === 'earn' ? 'on' : ''}" data-ft="earn">💰 اشترك واربح</button><button class="chip-btn ${fundTab === 'make' ? 'on' : ''}" data-ft="make">📈 موّل قناتك</button></div>`;
+    if (!cfg.enabled) return render(head + '<div class="card">⛔ التمويل متوقف حالياً.</div>');
+    if (fundTab === 'earn') {
+      render(head + `<p class="muted" style="margin:0">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(cfg.reward)} نقطة. إذا طلعت من القناة تنخصم.</p>
+        ${d.open.length ? joinRows(d.open) : '<div class="empty"><b>📭</b>ماكو قنوات هسه، ارجع بعد شوية</div>'}`);
+      bindJoins(d.open, pageFund);
+    } else {
+      const bot = d.botUsername ? '@' + String(d.botUsername).replace(/^@/, '') : 'البوت';
+      render(head + `
+        <div class="card balance-bar"><span>رصيدك</span><b>${fmt(d.points)} نقطة</b></div>
+        <div class="card"><h3>📈 طلب تمويل جديد</h3>
+          <p class="muted" style="margin:0 0 10px;line-height:1.8">كل عضو بـ <b class="gold">${fmt(cfg.price)}</b> نقطة (${fmt(cfg.price * 1000)} للألف).<br>1️⃣ ضيف <b dir="ltr">${esc(bot)}</b> أدمن بقناتك (حتى يتأكد من المشتركين)<br>2️⃣ القناة لازم تكون عامة</p>
+          <form id="fMake" class="inner" style="padding:0">
+            <label class="field">قناتك<input name="chat" placeholder="@channel" dir="ltr"></label>
+            <label class="field">عدد الأعضاء (${fmt(cfg.min)} – ${fmt(cfg.max)})<input name="target" type="number" inputmode="numeric" value="100" min="${cfg.min}" max="${cfg.max}"></label>
+            <div class="chips">${[50, 100, 500, 1000].filter((n) => n >= cfg.min && n <= cfg.max).map((n) => `<button type="button" class="chip-btn" data-t="${n}">${fmt(n)}</button>`).join('')}</div>
+            <div class="card balance-bar"><span>الكلفة</span><b id="fCost"></b></div>
+            <button class="btn btn-primary" id="fGo">📈 موّل</button>
+          </form></div>
+        <div class="card"><h3>📊 تمويلاتي</h3>${d.mine.length ? d.mine.map((k) => {
+          const [i, l] = st[k.status] || ['•', k.status];
+          const pct = Math.round((k.joined / k.target) * 100);
+          return `<div class="row" style="flex-wrap:wrap"><span style="flex:1"><bdi>${esc(k.title)}</bdi><small>${fmt(k.joined)} / ${fmt(k.target)} عضو · ${fmt(k.cost)} نقطة${k.refunded ? ` · رجع ${fmt(k.refunded)}` : ''}</small>
+            <span class="bar"><i style="width:${pct}%"></i></span></span>
+            <span class="task-btns"><span class="badge ${k.status === 'completed' ? 'qualified' : k.status === 'canceled' ? 'revoked' : ''}">${i} ${l}</span>${k.status === 'active' ? `<button class="btn btn-danger btn-sm" data-fc="${k.id}">إلغاء</button>` : ''}</span></div>`;
+        }).join('') : '<p class="muted">ما سويت تمويل بعد.</p>'}</div>`);
+      const f = document.getElementById('fMake');
+      const upd = () => {
+        const n = Math.floor(Number(f.target.value) || 0), cost = Math.round(n * cfg.price * 1000) / 1000;
+        document.getElementById('fCost').textContent = `${fmt(cost)} نقطة`;
+        document.getElementById('fGo').disabled = !(n >= cfg.min && n <= cfg.max) || cost > d.points;
+      };
+      f.target.oninput = upd;
+      f.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { f.target.value = b.dataset.t; upd(); }));
+      upd();
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('fGo'); btn.disabled = true;
+        try {
+          const r = await api('fund/create', { chat: f.chat.value, target: f.target.value });
+          notify('success'); toast(`📈 بدأ التمويل! انخصمت ${fmt(r.cost)} نقطة`); refreshMe(); pageFund();
+        } catch (err) { notify('error'); toast(err.message, true); btn.disabled = false; }
+      };
+      $page.querySelectorAll('[data-fc]').forEach((b) => (b.onclick = () => {
+        const run = async () => { b.disabled = true; try { const r = await api('fund/cancel', { id: b.dataset.fc }); toast(`رجعتلك ${fmt(r.refund)} نقطة`); refreshMe(); pageFund(); } catch (err) { toast(err.message, true); b.disabled = false; } };
+        if (TG && TG.showConfirm) TG.showConfirm('تلغي التمويل؟ ترجعلك نقاط الأعضاء اللي ما وصلوا.', (ok) => ok && run()); else run();
+      }));
+    }
+    $page.querySelectorAll('[data-ft]').forEach((b) => (b.onclick = () => { haptic(); fundTab = b.dataset.ft; pageFund(); }));
   }
 
   // ---------- referrals
@@ -517,6 +552,8 @@
 
       <details class="card" id="dStore"><summary>⚡ خدمات الرشق</summary><div class="inner" id="storeBox"><p class="muted">تحميل…</p></div></details>
 
+      <details class="card" id="dFund"><summary>📈 التمويلات</summary><div class="inner" id="fundBox"><p class="muted">تحميل…</p></div></details>
+
       <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
         <form id="fForced" class="two"><label class="field">القناة<input name="chat" placeholder="@channel"></label><label class="field">رابط (للخاصة)<input name="url"></label>
           <button class="btn btn-primary" style="grid-column:1/-1">➕ إضافة</button></form>
@@ -547,6 +584,10 @@
             <label class="field">نقاط لكل نجمة<input name="stars_rate" type="number" step="0.01" value="${esc(s.stars_rate)}"></label>
             <label class="field">أقل عدد نجوم<input name="stars_min" type="number" value="${esc(s.stars_min)}"></label>
             <label class="field">مضاعف التسعير التلقائي<input name="price_multiplier" type="number" value="${esc(s.price_multiplier)}"></label>
+            <label class="field">التمويل<select name="fund_enabled"><option value="1">شغال</option><option value="0" ${s.fund_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">سعر العضو بالتمويل<input name="fund_price" type="number" step="0.01" value="${esc(s.fund_price)}"></label>
+            <label class="field">نقاط المشترك<input name="fund_reward" type="number" step="0.01" value="${esc(s.fund_reward)}"></label>
+            <label class="field">أقل / أكثر عدد<input name="fund_min" type="number" value="${esc(s.fund_min)}" style="margin-bottom:4px"><input name="fund_max" type="number" value="${esc(s.fund_max)}"></label>
           </div>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
           <button class="btn btn-primary">💾 حفظ</button>
@@ -644,6 +685,15 @@
       });
     };
     form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
+    form('dFund').addEventListener('toggle', async (e) => {
+      if (!e.target.open) return;
+      const box = form('fundBox');
+      try {
+        const r = await api('admin/fund/list');
+        box.innerHTML = r.campaigns.map((k) => `<div class="row"><span><bdi>${esc(k.title)}</bdi><small>${esc(k.owner)} · ${fmt(k.joined)}/${fmt(k.target)} · ${k.status}</small></span>${k.status === 'active' ? `<button class="btn btn-danger btn-sm" data-fs="${k.id}">إيقاف</button>` : ''}</div>`).join('') || '<p class="muted">ماكو تمويلات بعد.</p>';
+        box.querySelectorAll('[data-fs]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/fund/stop', { id: b.dataset.fs }); toast('⛔ توقف ورجعت النقاط لصاحبه'); e.target.open = false; e.target.open = true; })));
+      } catch (err) { box.innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }
+    });
     const eco = form('ecoApply');
     if (eco) eco.onclick = () => {
       const run = () => busy(eco, async () => { const r = await api('admin/economy/apply', { tasks: form('ecoTasks').checked }); toast(`✅ تطبّق النظام · ${r.tasks} مهمة · ${r.services} خدمة`); pageAdmin(); });

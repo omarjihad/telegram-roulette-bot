@@ -3,6 +3,7 @@ import { displayName, getSettings, upsertUser } from './db.js';
 import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
 import { appUrl as fixAppUrl, escapeHtml, sendMessage, tg } from './tg.js';
 import { onPaid, onPreCheckout } from './stars.js';
+import { onFundLeave } from './fund.js';
 
 export async function webhookSecret(env) {
   if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
@@ -62,7 +63,10 @@ export async function handleUpdate(x, update, appUrl) {
     const m = update.chat_member;
     const was = IN.has(m.old_chat_member.status) && (m.old_chat_member.status !== 'restricted' || m.old_chat_member.is_member);
     const now = IN.has(m.new_chat_member.status) && (m.new_chat_member.status !== 'restricted' || m.new_chat_member.is_member);
-    if (was && !now) await onChatLeave(env, c, m.chat, m.new_chat_member.user.id);
+    if (was && !now) {
+      await onChatLeave(env, c, m.chat, m.new_chat_member.user.id);
+      await onFundLeave(env, c, m.chat, m.new_chat_member.user.id);
+    }
     return;
   }
 }

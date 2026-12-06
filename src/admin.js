@@ -3,6 +3,7 @@ import { applyEconomy, addPoints, displayName, escRe, getSettings, isAdmin, oid,
 import { ApiError, TASK_TYPES, taskView } from './api.js';
 import { normalizeChat, resolveChatAsAdmin, tg } from './tg.js';
 import { handleStoreAdmin } from './store.js';
+import { handleFundAdmin } from './fund.js';
 
 const num = (v, name) => {
   const n = Number(v);
@@ -28,6 +29,7 @@ export async function handleAdmin(x, path, body, auth) {
   const t = new Date();
 
   if (path.startsWith('store/')) return handleStoreAdmin(x, path, body);
+  if (path.startsWith('fund/')) return handleFundAdmin(x, path, body);
 
   switch (path) {
     case 'stats': {
