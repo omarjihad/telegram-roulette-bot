@@ -217,3 +217,11 @@ input.mini { width: 70px; padding: 6px; border-radius: 8px; border: 1px solid #4
 .mi-main small { color: var(--text-dim); font-size: 12px; }
 .mi-badge { flex: none; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-2); color: #fff; font-size: 12px; font-weight: 900; }
 .back-btn { align-self: flex-start; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.05); color: var(--text-dim); font-size: 13px; font-weight: 800; cursor: pointer; }
+
+.link-guide { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 12px; background: rgba(38,198,218,.08); border: 1px solid rgba(38,198,218,.35); font-size: 13px; line-height: 1.6; }
+.link-guide b { color: #67e8f9; font-size: 14px; }
+.link-guide .ex { color: var(--accent-glow); font-weight: 800; text-align: left; }
+.link-guide small { color: var(--text-dim); }
+.link-state { margin: -6px 0 0; font-size: 12.5px; line-height: 1.6; min-height: 0; color: var(--text-dim); }
+.link-state.ok { color: #86efac; }
+.link-state.bad { color: #fca5a5; }

@@ -378,6 +378,7 @@
   }
 
   function orderSheet(v, d) {
+    const L = v.link || { label: 'الرابط', example: 'https://t.me/...', hint: '', how: '' };
     const cost = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
     const presets = [v.min, 100, 500, 1000, 5000, 10000].filter((q, i, a) => q >= v.min && q <= v.max && a.indexOf(q) === i).slice(0, 5);
     const wrap = document.createElement('div');
@@ -385,33 +386,63 @@
     wrap.innerHTML = `<div class="sheet">
       <div class="sheet-head"><strong>${esc(v.name)}</strong><button class="x" data-x>✕</button></div>
       <p class="muted" style="margin:0">${fmt(v.price)} نقطة لكل 1000 · من ${fmt(v.min)} إلى ${fmt(v.max)}</p>
-      <label class="field">الرابط (قناة عامة أو منشور)<input id="oLink" inputmode="url" placeholder="https://t.me/..." dir="ltr"></label>
+      <div class="link-guide">
+        <b>🔗 هاي الخدمة تحتاج: ${esc(L.label)}</b>
+        <span>${esc(L.hint)}</span>
+        <span class="ex" dir="ltr">مثال: ${esc(L.example)}</span>
+        ${L.how ? `<small>📋 ${esc(L.how)}</small>` : ''}
+      </div>
+      <label class="field">${esc(L.label)}<input id="oLink" inputmode="url" autocomplete="off" placeholder="${esc(L.example)}" dir="ltr"></label>
+      <p class="link-state" id="oLinkSt"></p>
       <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${presets.includes(1000) ? 1000 : v.min}"></label>
       <div class="chips">${presets.map((q) => `<button class="chip-btn" data-q="${q}">${fmt(q)}</button>`).join('')}</div>
       <div class="card balance-bar"><span>الكلفة</span><b id="oCost"></b></div>
       <p class="muted" id="oBal" style="margin:0"></p>
       <button class="btn btn-primary" id="oGo">🚀 اطلب الآن</button>
+      <p class="muted" style="margin:0;font-size:11.5px;text-align:center">⚠️ تأكد من الرابط قبل الطلب. الطلب يبدي مباشرة وما ينلغي.</p>
     </div>`;
     document.body.appendChild(wrap);
     const close = () => wrap.remove();
     wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
-    const q = wrap.querySelector('#oQty'), go = wrap.querySelector('#oGo');
+    const q = wrap.querySelector('#oQty'), go = wrap.querySelector('#oGo'), li = wrap.querySelector('#oLink'), st = wrap.querySelector('#oLinkSt');
+    // The server checks and fixes the link (same rules as the chat bot); the order uses its version.
+    let goodLink = null, checkSeq = 0, timer = null;
+    const checkLink = async () => {
+      const raw = li.value.trim();
+      goodLink = null; upd();
+      if (!raw) { st.textContent = ''; st.className = 'link-state'; return; }
+      const my = ++checkSeq;
+      st.textContent = '⏳ نتأكد من الرابط…'; st.className = 'link-state';
+      try {
+        const r = await api('store/check-link', { service: v.id, link: raw });
+        if (my !== checkSeq) return;
+        goodLink = r.link;
+        st.innerHTML = `✅ الرابط صحيح${r.title ? ' · ' + esc(r.title) : ''}<br><span dir="ltr">${esc(r.link)}</span>${r.fixed ? `<br><small>(${esc(r.fixed)})</small>` : ''}`;
+        st.className = 'link-state ok';
+      } catch (e) {
+        if (my !== checkSeq) return;
+        st.textContent = '❌ ' + e.message; st.className = 'link-state bad';
+      }
+      upd();
+    };
+    li.oninput = () => { clearTimeout(timer); timer = setTimeout(checkLink, 600); };
+    li.onblur = () => { clearTimeout(timer); checkLink(); };
     const upd = () => {
       const n = Math.floor(Number(q.value) || 0), c = cost(n);
       wrap.querySelector('#oCost').textContent = `${fmt(c)} نقطة`;
       const ok = n >= v.min && n <= v.max, enough = d.points >= c;
       wrap.querySelector('#oBal').textContent = !ok ? `الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}` : enough ? `يبقى برصيدك ${fmt(Math.round((d.points - c) * 1000) / 1000)} نقطة` : `نقاطك ما تكفي (عندك ${fmt(d.points)})`;
-      go.disabled = !ok || !enough || !d.open;
+      go.disabled = !ok || !enough || !d.open || !goodLink;
+      go.textContent = goodLink ? '🚀 اطلب الآن' : '🔗 حط رابط صحيح أولاً';
     };
     q.oninput = upd;
     wrap.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { q.value = b.dataset.q; upd(); }));
     upd();
     go.onclick = async () => {
-      const link = wrap.querySelector('#oLink').value.trim();
-      if (!/^https?:\/\//i.test(link)) return toast('حط الرابط أولاً', true);
+      if (!goodLink) return toast('حط رابط صحيح أولاً', true);
       go.disabled = true;
       try {
-        const r = await api('store/order', { service: v.id, link, quantity: Math.floor(Number(q.value)) });
+        const r = await api('store/order', { service: v.id, link: goodLink, quantity: Math.floor(Number(q.value)) });
         notify('success'); close(); toast(`🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
         refreshMe(); pageStore();
       } catch (e) { notify('error'); toast(e.message, true); go.disabled = false; }
@@ -724,6 +755,7 @@
             <label class="field">القسم<select name="category">${CATS.map((k) => `<option>${k}</option>`).join('')}</select></label></div>
           <label class="field">الاسم اللي يشوفه العضو<input name="name"></label>
           <label class="field">وصف قصير (اختياري)<input name="desc" placeholder="مثلاً: ثابتين 30 يوم"></label>
+          <label class="field">نوع الرابط اللي يطلبه من العضو<select name="linkKind"><option value="">تلقائي حسب القسم</option><option value="channel">رابط قناة</option><option value="post">رابط منشور</option><option value="story">رابط ستوري</option><option value="bot">رابط بوت</option><option value="any">أي رابط</option></select></label>
           <div class="kv"><label class="field">نقاط لكل 1000<input name="price" type="number" step="0.001"></label>
             <label class="field">أقل كمية<input name="min" type="number"></label><label class="field">أعلى كمية<input name="max" type="number"></label></div>
           <input type="hidden" name="rate">
@@ -731,7 +763,7 @@
         </form>
         <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
         ${sv.services.length ? '<p class="muted" style="margin:0">اكتب سعر كل خدمة بالنقاط لكل 1000 بالمربع، وتنحفظ وتشتغل لحالها.</p>' : ''}
-        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
+        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · ${esc(v.link ? v.link.label : '')} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
           <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
         ${od.orders.map((o) => `<div class="row"><span>${stOrder[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}${o.error ? ' · ' + esc(o.error) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref2="${o.id}">↩️ رجّع</button>` : ''}</div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;

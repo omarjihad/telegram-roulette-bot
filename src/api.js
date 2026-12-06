@@ -202,6 +202,7 @@ export async function handleApi(x, path, body, auth) {
     }
 
     case 'store':
+    case 'store/check-link':
     case 'store/order': {
       const { user, s } = await requireUser(x, auth);
       return handleStore(x, path, body, user, s);

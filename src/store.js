@@ -3,6 +3,7 @@
 import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3 } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
+import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from './links.js';
 
 export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
 const ACTIVE = ['pending', 'processing'];
@@ -31,7 +32,20 @@ const panelStatus = (s) => {
   return 'processing';
 };
 
-const serviceView = (s) => ({ id: String(s._id), name: s.name, category: s.category, desc: s.desc || '', price: round3(s.pointsPer1000), min: s.min, max: s.max });
+const serviceView = (s) => {
+  const kind = linkKind(s);
+  return { id: String(s._id), name: s.name, category: s.category, desc: s.desc || '', price: round3(s.pointsPer1000), min: s.min, max: s.max, kind, link: LINK_HELP[kind] };
+};
+
+/** Cleans and checks a link for a service; throws a clear message if it can't be used. */
+export async function prepareLink(env, service, raw) {
+  const kind = linkKind(service);
+  const n = normalizeLink(kind, raw);
+  if (!n.ok) throw new ApiError(n.error, 422, 'BAD_LINK');
+  const exists = await checkLinkExists(env, kind, n.link);
+  if (!exists.ok) throw new ApiError(exists.error, 422, 'BAD_LINK');
+  return { link: n.link, fixed: n.fixed || null, title: exists.title || null, kind };
+}
 const orderView = (o) => ({ id: String(o._id), service: o.serviceName, link: o.link, quantity: o.quantity, cost: o.cost, status: o.status, remains: o.remains ?? null, refunded: o.refunded || 0, at: new Date(o.createdAt).getTime() });
 
 export function orderCost(service, quantity) {
@@ -58,6 +72,13 @@ export async function handleStore(x, path, body, user, s) {
       };
     }
 
+    case 'store/check-link': {
+      const id = oid(body.service);
+      const service = id && (await c.services.findOne({ _id: id, active: true }));
+      if (!service) throw new ApiError('الخدمة غير موجودة', 404);
+      return { ok: true, ...(await prepareLink(env, service, body.link)) };
+    }
+
     case 'store/order': {
       if (s.store_enabled !== '1') throw new ApiError('الرشق متوقف حالياً، ارجع بعد شوية', 403, 'CLOSED');
       const id = oid(body.service);
@@ -67,9 +88,7 @@ export async function handleStore(x, path, body, user, s) {
       if (!Number.isFinite(quantity) || quantity < service.min || quantity > service.max) {
         throw new ApiError(`الكمية لازم تكون بين ${service.min} و ${service.max}`, 422);
       }
-      const link = String(body.link || '').trim();
-      if (!/^https?:\/\/\S+$/i.test(link) || link.length > 300) throw new ApiError('حط رابط صحيح يبدأ بـ https://', 422);
-      if (service.telegramOnly && !/^https?:\/\/(t\.me|telegram\.me)\//i.test(link)) throw new ApiError('هاي الخدمة لتيليجرام بس: حط رابط t.me', 422);
+      const { link } = await prepareLink(env, service, body.link);
 
       const limit = Number(s.store_daily_limit) || 0;
       if (limit) {
@@ -157,7 +176,7 @@ async function autofill({ env, c }) {
     await c.services.insertOne({
       autoKey: g.key, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
       name: g.name, category: g.cat, desc: '', pointsPer1000: nicePrice(Number(best.rate) * mult), min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
-      providerRate: Number(best.rate), telegramOnly: true, active: true, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
+      providerRate: Number(best.rate), active: true, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
     });
     added.push(g.name);
   }
@@ -203,7 +222,7 @@ export async function handleStoreAdmin(x, path, body) {
     }
     case 'store/services': {
       const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
-      return { services: list.map((v) => ({ ...serviceView(v), active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate, providerName: v.providerName || null })) };
+      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate, providerName: v.providerName || null })) };
     }
     case 'store/add': {
       const providerServiceId = Number(body.providerServiceId);
@@ -217,13 +236,14 @@ export async function handleStoreAdmin(x, path, body) {
       if (!(min >= 1) || !(max >= min)) throw new ApiError('الحد الأدنى والأعلى غلط', 422);
       await c.services.insertOne({
         providerServiceId, name, category, desc: String(body.desc || '').trim().slice(0, 200), pointsPer1000, min, max,
-        providerRate: Number(body.rate) || null, telegramOnly: body.telegramOnly !== false, active: true, sort: Date.now(), createdAt: t, updatedAt: t,
+        providerRate: Number(body.rate) || null, linkKind: LINK_KINDS.includes(body.linkKind) ? body.linkKind : null, active: true, sort: Date.now(), createdAt: t, updatedAt: t,
       });
       return { ok: true };
     }
     case 'store/update': {
       const $set = { updatedAt: t };
       if (body.active !== undefined) $set.active = !!body.active;
+      if (body.linkKind !== undefined) $set.linkKind = LINK_KINDS.includes(body.linkKind) ? body.linkKind : null;
       if (body.price !== undefined) {
         const p = round3(Number(body.price));
         if (!(p > 0)) throw new ApiError('السعر لازم يكون أكبر من صفر', 422);

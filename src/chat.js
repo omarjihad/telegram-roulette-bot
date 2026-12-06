@@ -170,12 +170,18 @@ async function rashqCategory(ctx, ci) {
   await ctx.show(`⚡ <b>${escapeHtml(cat || '')}</b>\nالسعر بالنقاط لكل 1000. اختار الخدمة 👇`, rows);
 }
 
+/** Tells exactly which link the service needs, with an example, so nobody loses points. */
+function linkAsk(v) {
+  const L = v.link || { label: 'الرابط', example: 'https://t.me/...', hint: '', how: '' };
+  return `🔗 <b>هاي الخدمة تحتاج: ${escapeHtml(L.label)}</b>\n${escapeHtml(L.hint)}\n\n✅ مثال:\n<code>${escapeHtml(L.example)}</code>${L.how ? `\n\n📋 ${escapeHtml(L.how)}` : ''}\n\n✍️ <b>دز ${escapeHtml(L.label)} هسه</b>`;
+}
+
 async function rashqService(ctx, id) {
   const r = await ctx.api('store');
   const v = r.services.find((s) => s.id === id);
   if (!v) return ctx.toast('الخدمة غير موجودة', true);
   await setState(ctx.c, ctx.from.id, 'r_link', { service: id });
-  await ctx.show(`⚡ <b>${escapeHtml(v.name)}</b>\n${v.desc ? escapeHtml(v.desc) + '\n' : ''}💲 ${fmt(v.price)} نقطة لكل 1000 · الكمية ${fmt(v.min)} – ${fmt(v.max)}\n\n✍️ <b>دز رابط القناة أو المنشور</b>\nمثلاً: https://t.me/channel/123`, [back('rashq', '❌ إلغاء')]);
+  await ctx.show(`⚡ <b>${escapeHtml(v.name)}</b>\n${v.desc ? escapeHtml(v.desc) + '\n' : ''}💲 ${fmt(v.price)} نقطة لكل 1000 · الكمية ${fmt(v.min)} – ${fmt(v.max)}\n\n${linkAsk(v)}`, [back('rashq', '❌ إلغاء')]);
 }
 
 async function rashqQty(ctx, data) {
@@ -196,7 +202,7 @@ async function rashqConfirm(ctx, data) {
   const cost = Math.max(0.001, Math.round((n / 1000) * v.price * 1000) / 1000);
   await setState(ctx.c, ctx.from.id, 'r_ok', { ...data, quantity: n });
   const enough = r.points >= cost;
-  await ctx.show(`🧾 <b>تأكيد الطلب</b>\n\n⚡ ${escapeHtml(v.name)}\n🔗 ${escapeHtml(data.link)}\n🔢 الكمية: ${fmt(n)}\n💰 الكلفة: <b>${fmt(cost)}</b> نقطة\n👛 رصيدك: ${fmt(r.points)}${enough ? '' : '\n\n❌ نقاطك ما تكفي.'}`,
+  await ctx.show(`🧾 <b>تأكيد الطلب</b>\n\n⚡ ${escapeHtml(v.name)}\n🔗 ${escapeHtml(data.link)}${data.title ? ` (${escapeHtml(data.title)})` : ''}\n🔢 الكمية: ${fmt(n)}\n💰 الكلفة: <b>${fmt(cost)}</b> نقطة\n👛 رصيدك: ${fmt(r.points)}${enough ? '\n\n⚠️ تأكد من الرابط، الطلب يبدي مباشرة وما ينلغي.' : '\n\n❌ نقاطك ما تكفي.'}`,
     enough ? [[btn('✅ تأكيد الطلب', 'rok')], back('rashq', '❌ إلغاء')] : [[btn('⭐ شحن نقاط', 'stars'), btn('💰 تجميع نقاط', 'collect')], back('rashq', '❌ إلغاء')]);
 }
 
@@ -323,8 +329,17 @@ async function typed(ctx, me, text) {
     await starsInvoice(ctx, n); return true;
   }
   if (st.step === 'r_link') {
-    if (!/^https?:\/\/\S+$/i.test(t)) { await ctx.show('❌ هذا مو رابط. دز رابط يبدأ بـ https://', [back('rashq', '❌ إلغاء')]); return true; }
-    await rashqQty(ctx, { ...st.data, link: t }); return true;
+    try {
+      const r = await ctx.api('store/check-link', { service: st.data.service, link: t });
+      if (r.fixed) await tg(ctx.env, 'sendMessage', { chat_id: ctx.chatId, text: `ℹ️ ${r.fixed}:\n${r.link}`, disable_web_page_preview: true });
+      await rashqQty(ctx, { ...st.data, link: r.link, title: r.title || null });
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      const store = await ctx.api('store');
+      const v = store.services.find((x) => x.id === st.data.service);
+      await ctx.show(`❌ ${escapeHtml(e.message)}\n\n${v ? linkAsk(v) : ''}`, [back('rashq', '❌ إلغاء')]);
+    }
+    return true;
   }
   if (st.step === 'r_qty' || st.step === 'r_ok') { await rashqConfirm(ctx, { ...st.data, quantity: Number(t.replace(/[^\d]/g, '')) }); return true; }
   if (st.step === 'f_chat') { await fundQty(ctx, { chat: t }); return true; }
