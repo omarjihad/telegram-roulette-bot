@@ -1,0 +1,61 @@
+// Buying points with Telegram Stars (1 star = 1 point by default).
+import { addPoints, getSettings, round3 } from './db.js';
+import { ApiError } from './api.js';
+import { sendMessage, tg } from './tg.js';
+
+const parsePayload = (p) => {
+  const m = String(p || '').match(/^stars:(\d+):(\d+):[A-Za-z0-9]+$/);
+  return m ? { userId: Number(m[1]), stars: Number(m[2]) } : null;
+};
+const pointsFor = (stars, s) => round3(stars * (Number(s.stars_rate) || 1));
+
+/** Mini App: make an invoice link the app opens with Telegram.WebApp.openInvoice. */
+export async function createStarsInvoice(x, user, s, body) {
+  if (s.stars_enabled !== '1') throw new ApiError('الشحن بالنجوم متوقف حالياً', 403, 'CLOSED');
+  const stars = Math.floor(Number(body.stars));
+  const min = Number(s.stars_min) || 1;
+  if (!Number.isFinite(stars) || stars < min || stars > 10000) throw new ApiError(`اختار عدد نجوم بين ${min} و 10000`, 422);
+  const points = pointsFor(stars, s);
+  const nonce = Math.random().toString(36).slice(2, 10);
+  const r = await tg(x.env, 'createInvoiceLink', {
+    title: `شحن ${points} نقطة`,
+    description: `تنضاف ${points} نقطة لرصيدك بالبوت مباشرة بعد الدفع.`,
+    payload: `stars:${user.telegramId}:${stars}:${nonce}`,
+    currency: 'XTR',
+    prices: [{ label: `${points} نقطة`, amount: stars }],
+  });
+  if (!r.ok) throw new ApiError('ما كدرت أسوي فاتورة: ' + (r.description || ''), 502);
+  return { link: r.result, stars, points };
+}
+
+/** Telegram asks if the payment may go ahead (must be answered within 10 seconds). */
+export async function onPreCheckout({ env, c }, q) {
+  const p = parsePayload(q.invoice_payload);
+  let error = null;
+  if (!p || q.currency !== 'XTR' || q.total_amount !== p.stars || q.from.id !== p.userId) error = 'الفاتورة غير صالحة، سوّ وحدة جديدة من البوت.';
+  else {
+    const s = await getSettings(c);
+    const user = await c.users.findOne({ telegramId: p.userId });
+    if (s.stars_enabled !== '1') error = 'الشحن متوقف حالياً.';
+    else if (!user || user.isBanned) error = 'حسابك ما يكدر يشحن.';
+  }
+  await tg(env, 'answerPreCheckoutQuery', error ? { pre_checkout_query_id: q.id, ok: false, error_message: error } : { pre_checkout_query_id: q.id, ok: true });
+}
+
+/** Payment done: add the points once (the charge id is unique). */
+export async function onPaid({ env, c }, msg) {
+  const pay = msg.successful_payment;
+  const p = parsePayload(pay.invoice_payload);
+  if (!p || pay.currency !== 'XTR') return;
+  const s = await getSettings(c);
+  const points = pointsFor(pay.total_amount, s);
+  if (await c.payments.findOne({ chargeId: pay.telegram_payment_charge_id })) return; // already credited
+  try {
+    await c.payments.insertOne({
+      chargeId: pay.telegram_payment_charge_id, telegramId: msg.from.id, stars: pay.total_amount, points,
+      payload: pay.invoice_payload, createdAt: new Date(),
+    });
+  } catch { return; } // already credited
+  await addPoints(c, msg.from.id, points, `شحن ${pay.total_amount} ⭐`);
+  await sendMessage(env, c, msg.chat.id, `✅ وصلت ${pay.total_amount} ⭐ وانضافت <b>${points}</b> نقطة لرصيدك. شكراً لدعمك 💛`);
+}

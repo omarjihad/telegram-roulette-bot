@@ -2,6 +2,7 @@
 import { displayName, getSettings, upsertUser } from './db.js';
 import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
 import { appUrl as fixAppUrl, escapeHtml, sendMessage, tg } from './tg.js';
+import { onPaid, onPreCheckout } from './stars.js';
 
 export async function webhookSecret(env) {
   if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
@@ -17,6 +18,9 @@ const IN = new Set(['creator', 'administrator', 'member', 'restricted']);
 
 export async function handleUpdate(x, update, appUrl) {
   const { env, c } = x;
+
+  if (update.pre_checkout_query) return onPreCheckout(x, update.pre_checkout_query);
+  if (update.message?.successful_payment) return onPaid(x, update.message);
 
   if (update.message?.chat?.type === 'private' && update.message.from) {
     const msg = update.message;
@@ -34,7 +38,7 @@ export async function handleUpdate(x, update, appUrl) {
     const welcome =
       `أهلاً <b>${escapeHtml(displayName(user))}</b> 👋\n\n` +
       '🎯 سوِّ المهام واجمع نقاط\n🔥 ادخل كل يوم واستلم جائزتك\n👥 ادعُ أصدقاءك وخذ نقاط عن كل واحد\n\n' +
-      '🚀 وقريباً تكدر تموّل قناتك بنقاطك!';
+      '🚀 اصرف نقاطك على رشق قناتك: أعضاء، مشاهدات، تفاعلات وغيرها!';
     const res = await sendMessage(env, c, msg.chat.id, welcome, openButton(appUrl));
     // If the button is refused (bad APP_URL), still answer without it.
     if (!res.ok && res.error_code === 400) {
@@ -70,7 +74,7 @@ export async function setupBot(env, origin) {
   results.webhook = await tg(env, 'setWebhook', {
     url: origin + '/tg',
     secret_token: await webhookSecret(env),
-    allowed_updates: ['message', 'my_chat_member', 'chat_member'],
+    allowed_updates: ['message', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
     drop_pending_updates: false,
   });
   results.menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'فتح البوت', web_app: { url: appUrl } } });

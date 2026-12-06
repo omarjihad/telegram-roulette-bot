@@ -64,13 +64,14 @@
   const ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     tasks: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
-    store: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+    store: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+    fund: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
     refs: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     history: '<path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4"/><path d="M19 17V5a2 2 0 0 0-2-2H4M15 8h-5M15 12h-5"/>',
     admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   };
   function drawNav() {
-    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['store', 'التمويل'], ['refs', 'إحالاتي'], ['history', 'السجل']];
+    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['store', 'الرشق'], ['fund', 'التمويل'], ['refs', 'إحالاتي']];
     if (me && me.isAdmin) items.push(['admin', 'الإدارة']);
     $nav.innerHTML = items.map(([k, l]) => `<button class="nav-item ${tab === k ? 'active' : ''}" data-tab="${k}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg><span>${l}</span></button>`).join('');
@@ -86,7 +87,7 @@
   function go(t) {
     tab = t;
     drawNav();
-    ({ home: pageHome, tasks: pageTasks, store: pageStore, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
+    ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
   }
 
   // ---------- boot + gates
@@ -153,7 +154,7 @@
       <div class="top-row">
         <div class="brand"><div class="brand-mark">🚀</div><div>
           <div class="brand-title">تمويل <span class="brand-mf">MF</span></div>
-          <div class="brand-sub">اجمع نقاط وموّل قناتك</div></div></div>
+          <div class="brand-sub">اجمع نقاط وارشق قناتك</div></div></div>
         ${me.newsChannel ? `<a class="chip" id="news">📢 قناتنا</a>` : ''}
       </div>
 
@@ -187,16 +188,23 @@
       </div>
 
       <button class="art-card soon-card" data-go="store">
-        <span class="label">🚀 تمويل القنوات</span>
-        <strong>موّل قناتك بنقاطك</strong>
+        <span class="label">⚡ الرشق</span>
+        <strong>ارشق قناتك بنقاطك</strong>
         <span class="sub">أعضاء، مشاهدات، تفاعلات وتعزيزات</span>
-        <span class="pill">ادخل ←</span><span class="big">📈</span>
+        <span class="pill">ادخل ←</span><span class="big">🚀</span>
+      </button>
+      <button class="art-card stars-card" id="buyStars">
+        <span class="label">⭐ شحن سريع</span>
+        <strong>اشحن نقاط بالنجوم</strong>
+        <span class="sub">كل نجمة = نقطة، تنضاف فوراً</span>
+        <span class="pill">اشحن</span><span class="big">⭐</span>
       </button>
 
       <button class="art-card" data-go="history"><span class="art-bg" style="background-image:url(/art/inventory.svg)"></span><span class="art-shade"></span>
         <span class="label">📜 السجل</span><strong>كل حركات نقاطك</strong><span class="sub">شنو ربحت ومنين</span></button>
     `);
     $page.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { haptic(); go(b.dataset.go); }));
+    document.getElementById('buyStars').onclick = () => { haptic(); openStarsNext = true; go('store'); };
     const news = document.getElementById('news');
     if (news) news.onclick = () => openLink('https://t.me/' + me.newsChannel.replace(/^@/, ''));
     const cb = document.getElementById('claimDaily');
@@ -293,15 +301,16 @@
   const ORDER_STATUS = { pending: ['⏳', 'بالانتظار'], processing: ['⏳', 'قيد التنفيذ'], completed: ['✅', 'اكتمل'], partial: ['⚠️', 'جزئي'], canceled: ['❌', 'ملغي'], failed: ['❌', 'فشل'] };
   let storeCat = null;
   async function pageStore() {
-    render(`<h1 class="page-title">🚀 التمويل</h1><div class="loader"><span></span></div>`);
+    render(`<h1 class="page-title">⚡ الرشق</h1><div class="loader"><span></span></div>`);
     let d;
     try { d = await api('store'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'store') return;
     if (!d.categories.includes(storeCat)) storeCat = d.categories[0] || null;
     const list = d.services.filter((v) => v.category === storeCat);
-    render(`<h1 class="page-title">🚀 التمويل</h1><p class="page-sub">اصرف نقاطك على قناتك: اختار الخدمة، حط الرابط والكمية.</p>
+    render(`<h1 class="page-title">⚡ الرشق</h1><p class="page-sub">اصرف نقاطك على قناتك: اختار الخدمة، حط الرابط والكمية.</p>
       <div class="card balance-bar"><span>رصيدك</span><b>${fmt(d.points)} نقطة</b></div>
-      ${!d.open ? '<div class="card" style="border-color:rgba(239,68,68,.5)">⛔ التمويل متوقف مؤقتاً، ارجع بعد شوية.</div>' : ''}
+      ${d.stars.enabled ? `<button class="btn btn-primary" id="starsBtn">⭐ اشحن نقاط بالنجوم</button>` : ''}
+      ${!d.open ? '<div class="card" style="border-color:rgba(239,68,68,.5)">⛔ الرشق متوقف مؤقتاً، ارجع بعد شوية.</div>' : ''}
       ${d.services.length ? `<div class="chips">${d.categories.map((k) => `<button class="chip-btn ${k === storeCat ? 'on' : ''}" data-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
       ${list.map((v) => `<button class="svc" data-svc="${v.id}">
           <span class="svc-main"><strong>${esc(v.name)}</strong>${v.desc ? `<small>${esc(v.desc)}</small>` : ''}<small>الكمية: ${fmt(v.min)} – ${fmt(v.max)}</small></span>
@@ -314,6 +323,55 @@
     $page.querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { haptic(); storeCat = b.dataset.cat; pageStore(); }));
     const byId = Object.fromEntries(d.services.map((v) => [v.id, v]));
     $page.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { haptic(); orderSheet(byId[b.dataset.svc], d); }));
+    const sb = document.getElementById('starsBtn');
+    if (sb) sb.onclick = () => { haptic(); starsSheet(d.stars); };
+    if (openStarsNext) { openStarsNext = false; if (d.stars.enabled) starsSheet(d.stars); else toast('الشحن بالنجوم متوقف حالياً', true); }
+  }
+
+  // ---------- Telegram Stars top-up
+  let openStarsNext = false;
+  function starsSheet(st) {
+    const presets = [25, 50, 100, 250, 500, 1000].filter((n) => n >= st.min);
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet">
+      <div class="sheet-head"><strong>⭐ اشحن نقاط بالنجوم</strong><button class="x" data-x>✕</button></div>
+      <p class="muted" style="margin:0">كل نجمة = ${fmt(st.rate)} نقطة. النقاط تنضاف لرصيدك فوراً بعد الدفع.</p>
+      <div class="stars-grid">${presets.map((n) => `<button class="star-pack" data-n="${n}"><b>⭐ ${fmt(n)}</b><small>${fmt(n * st.rate)} نقطة</small></button>`).join('')}</div>
+      <label class="field">أو اكتب عدد النجوم (${fmt(st.min)} أو أكثر)<input id="sN" type="number" inputmode="numeric" min="${st.min}" placeholder="مثلاً 150"></label>
+      <button class="btn btn-primary" id="sGo">ادفع</button>
+    </div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
+    const pay = async (n, btn) => {
+      if (!(n >= st.min)) return toast(`أقل شي ${fmt(st.min)} نجمة`, true);
+      btn.disabled = true;
+      try {
+        const r = await api('stars/invoice', { stars: n });
+        const before = me.user.points;
+        const done = async (status) => {
+          if (status === 'paid') {
+            notify('success'); close();
+            toast(`⭐ تم الدفع! تنضاف ${fmt(r.points)} نقطة`);
+            for (let i = 0; i < 4; i++) { await new Promise((s) => setTimeout(s, 1500)); await refreshMe(); if (me.user.points > before) break; }
+            if (tab === 'store') pageStore();
+          } else if (status === 'failed') toast('فشل الدفع، جرّب مرة ثانية', true);
+          btn.disabled = false;
+        };
+        if (TG && TG.openInvoice) TG.openInvoice(r.link, done); else { openLink(r.link); btn.disabled = false; }
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    };
+    wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { haptic(); pay(Number(b.dataset.n), b); }));
+    wrap.querySelector('#sGo').onclick = (e) => pay(Math.floor(Number(wrap.querySelector('#sN').value)), e.target);
+  }
+
+  // ---------- funding (coming later)
+  function pageFund() {
+    render(`<h1 class="page-title">📈 التمويل</h1>
+      <div class="gate" style="min-height:55vh"><div class="big">🛠</div><h2>قريباً</h2><p class="muted">قسم التمويل ينجهّز هسه. تابعنا 🔥</p>
+      <button class="btn btn-secondary" id="toStore">⚡ روح للرشق</button></div>`);
+    document.getElementById('toStore').onclick = () => go('store');
   }
 
   function orderSheet(v, d) {
@@ -422,7 +480,15 @@
         <div class="num"><strong>${fmt(stats.points)}</strong><span>مجموع النقاط</span></div>
         <div class="num"><strong>${stats.refs}</strong><span>دعوات</span></div>
         <div class="num"><strong>${stats.blocked || 0}</strong><span>حاظرين</span></div>
+        <div class="num"><strong>⭐ ${fmt(stats.stars || 0)}</strong><span>نجوم مبيوعة</span></div>
       </div>
+      ${owner ? `<details class="card"><summary>⚖️ نظام النقاط المقترح</summary><div class="inner">
+        <p class="muted" style="line-height:1.9">نظام يخلي رصيد اللوحة يطول ويربحك:<br>
+        • الدخول اليومي: 0.1 → 0.5 (1.7 نقطة بالأسبوع)<br>• الإعلان: 0.05 نقطة، 10 باليوم<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
+        • الرشق: 5 طلبات باليوم، والأسعار = كلفة اللوحة × 300<br>• النجمة = نقطة (تربحك تقريباً 4 أضعاف كلفة الرشق)</p>
+        <label class="row"><span>غيّر نقاط كل المهام الحالية إلى 0.25</span><input type="checkbox" id="ecoTasks" checked></label>
+        <button class="btn btn-primary" id="ecoApply">⚖️ طبّق النظام المقترح</button>
+      </div></details>` : ''}
 
       <details class="card" open><summary>🎯 المهام (${tasks.tasks.length})</summary><div class="inner">
         <form id="fTask" class="inner" style="padding:0">
@@ -438,7 +504,7 @@
           <button class="btn btn-danger btn-sm" data-del="${t.id}">حذف</button></span></div>`).join('')}
       </div></details>
 
-      <details class="card" id="dStore"><summary>🚀 خدمات التمويل</summary><div class="inner" id="storeBox"><p class="muted">تحميل…</p></div></details>
+      <details class="card" id="dStore"><summary>⚡ خدمات الرشق</summary><div class="inner" id="storeBox"><p class="muted">تحميل…</p></div></details>
 
       <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
         <form id="fForced" class="two"><label class="field">القناة<input name="chat" placeholder="@channel"></label><label class="field">رابط (للخاصة)<input name="url"></label>
@@ -464,8 +530,12 @@
           <label class="field">جوائز الدخول اليومي (مفصولة بفاصلة)<input name="daily_rewards" value="${esc(s.daily_rewards)}"></label>
           <label class="field">قناة الأخبار (تطلع بالرئيسية)<input name="news_channel" value="${esc(s.news_channel)}" placeholder="@channel"></label>
           <div class="two">
-            <label class="field">التمويل<select name="store_enabled"><option value="1">شغال</option><option value="0" ${s.store_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
-            <label class="field">طلبات تمويل باليوم لكل عضو<input name="store_daily_limit" type="number" value="${esc(s.store_daily_limit)}"></label>
+            <label class="field">الرشق<select name="store_enabled"><option value="1">شغال</option><option value="0" ${s.store_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">طلبات رشق باليوم لكل عضو<input name="store_daily_limit" type="number" value="${esc(s.store_daily_limit)}"></label>
+            <label class="field">الشحن بالنجوم<select name="stars_enabled"><option value="1">شغال</option><option value="0" ${s.stars_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">نقاط لكل نجمة<input name="stars_rate" type="number" step="0.01" value="${esc(s.stars_rate)}"></label>
+            <label class="field">أقل عدد نجوم<input name="stars_min" type="number" value="${esc(s.stars_min)}"></label>
+            <label class="field">مضاعف التسعير التلقائي<input name="price_multiplier" type="number" value="${esc(s.price_multiplier)}"></label>
           </div>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
           <button class="btn btn-primary">💾 حفظ</button>
@@ -507,6 +577,7 @@
         ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : `<div class="card balance-bar"><span>رصيد اللوحة</span><b>${esc(pn.balance)} ${esc(pn.currency)}</b></div>`}
         <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب خدمات تيليجرام تلقائياً</button>
         <p class="muted" style="margin:0">يختار أرخص خدمة من كل نوع (أعضاء، مشاهدات، تفاعلات، تعزيزات…). إنت بس حط السعر بالنقاط وتشتغل.</p>
+        <button class="btn btn-secondary" id="autoPrice">💰 سعّر كل الخدمات تلقائياً (كلفة × ${esc(s.price_multiplier)})</button>
         <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
           <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
         <div id="searchBox"></div>
@@ -548,6 +619,12 @@
       box.querySelectorAll('[data-sv]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/update', { id: b.dataset.sv, active: b.dataset.a === '1' }); drawStore(); })));
       box.querySelectorAll('[data-sdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/delete', { id: b.dataset.sdel }); drawStore(); })));
       box.querySelectorAll('[data-price]').forEach((inp) => (inp.onchange = () => busy(null, async () => { await api('admin/store/update', { id: inp.dataset.price, price: inp.value }); toast('💾 انحفظ السعر'); drawStore(); })));
+      const ap = form('autoPrice');
+      if (ap) ap.onclick = () => busy(ap, async () => {
+        const r = await api('admin/store/autoprice', { multiplier: Number(s.price_multiplier) || 300 });
+        toast(`💰 تسعّرت ${r.priced} خدمة وصارت شغالة`);
+        drawStore();
+      });
       const af = form('autoFill');
       if (af) af.onclick = () => busy(af, async () => {
         const r = await api('admin/store/autofill');
@@ -556,6 +633,11 @@
       });
     };
     form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
+    const eco = form('ecoApply');
+    if (eco) eco.onclick = () => {
+      const run = () => busy(eco, async () => { const r = await api('admin/economy/apply', { tasks: form('ecoTasks').checked }); toast(`✅ تطبّق النظام${r.tasks ? ` وتعدّلت ${r.tasks} مهمة` : ''}`); pageAdmin(); });
+      if (TG && TG.showConfirm) TG.showConfirm('تطبّق النظام المقترح؟ راح تتغير الإعدادات.', (ok) => ok && run()); else run();
+    };
     const fTask = form('fTask');
     const syncType = () => { const v = fTask.type.value; fTask.querySelector('[data-for=chat]').classList.toggle('hidden', v === 'link'); };
     fTask.type.onchange = syncType; syncType();

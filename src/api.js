@@ -3,6 +3,7 @@ import { addPoints, baghdadDay, displayName, getSettings, isAdmin, ms, now, oid,
 import { chatUrl, missingForcedChats, newCaptcha, parseRefToken, qualifyReferral, refLink, registerReferral } from './logic.js';
 import { checkMember } from './tg.js';
 import { handleStore } from './store.js';
+import { createStarsInvoice } from './stars.js';
 
 const DAY = 24 * 3600 * 1000;
 export const TASK_TYPES = ['subscription', 'folder', 'link'];
@@ -197,6 +198,11 @@ export async function handleApi(x, path, body, auth) {
       const { user } = await requireUser(x, auth);
       const items = await c.ledger.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(60).toArray();
       return { items: items.map((i) => ({ amount: i.amount, reason: i.reason, created_at: ms(i.createdAt) })) };
+    }
+
+    case 'stars/invoice': {
+      const { user, s } = await requireUser(x, auth);
+      return createStarsInvoice(x, user, s, body);
     }
 
     case 'store':

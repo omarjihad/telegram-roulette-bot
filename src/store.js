@@ -1,4 +1,4 @@
-// Funding store: members spend points on SMM services (members, views, reactions, boosts…).
+// Rashq store ("الرشق"): members spend points on SMM services (members, views, reactions, boosts…).
 // Orders go to an SMM panel through the standard "API v2" (SMM8 by default; any v2 panel works).
 import { addPoints, baghdadDay, oid, round3 } from './db.js';
 import { ApiError } from './api.js';
@@ -18,7 +18,7 @@ export async function panel(env, action, params = {}) {
     r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
     data = await r.json();
   } catch {
-    throw new ApiError('لوحة التمويل ما ترد حالياً', 502, 'PANEL_DOWN');
+    throw new ApiError('لوحة الرشق ما ترد حالياً', 502, 'PANEL_DOWN');
   }
   return data;
 }
@@ -54,11 +54,12 @@ export async function handleStore(x, path, body, user, s) {
         services: services.map(serviceView),
         orders: orders.map(orderView),
         dailyLimit: Number(s.store_daily_limit) || 0,
+        stars: { enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1 },
       };
     }
 
     case 'store/order': {
-      if (s.store_enabled !== '1') throw new ApiError('التمويل متوقف حالياً، ارجع بعد شوية', 403, 'CLOSED');
+      if (s.store_enabled !== '1') throw new ApiError('الرشق متوقف حالياً، ارجع بعد شوية', 403, 'CLOSED');
       const id = oid(body.service);
       const service = id && (await c.services.findOne({ _id: id, active: true }));
       if (!service) throw new ApiError('الخدمة غير موجودة', 404);
@@ -89,7 +90,7 @@ export async function handleStore(x, path, body, user, s) {
         link, quantity, cost, status: 'pending', providerOrderId: null, remains: null, refunded: 0, day: baghdadDay(), createdAt: t, updatedAt: t,
       };
       const { insertedId } = await c.orders.insertOne(order);
-      await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `تمويل: ${service.name} × ${quantity}`, createdAt: t });
+      await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `رشق: ${service.name} × ${quantity}`, createdAt: t });
 
       let res;
       try {
@@ -103,8 +104,8 @@ export async function handleStore(x, path, body, user, s) {
         await addPoints(c, user.telegramId, cost, `استرجاع: ${service.name} (فشل الطلب)`);
         const err = String((res && res.error) || '');
         if (/fund|balance|money/i.test(err)) {
-          if (env.OWNER_ID) await sendMessage(env, c, Number(env.OWNER_ID), '⚠️ رصيد لوحة التمويل خلص! اشحنها حتى ترجع الطلبات تشتغل.');
-          throw new ApiError('التمويل مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
+          if (env.OWNER_ID) await sendMessage(env, c, Number(env.OWNER_ID), '⚠️ رصيد لوحة الرشق (SMM) خلص! اشحنها حتى ترجع الطلبات تشتغل.');
+          throw new ApiError('الرشق مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
         }
         throw new ApiError('ما انقبل الطلب ورجعت نقاطك. تأكد من الرابط (القناة لازم تكون عامة) وحاول مرة ثانية.', 422, 'PANEL_REFUSED');
       }
@@ -173,6 +174,16 @@ export async function handleStoreAdmin(x, path, body) {
     }
     case 'store/autofill':
       return autofill(x);
+    case 'store/autoprice': {
+      // points per 1000 = panel cost ($ per 1000) × multiplier, rounded to friendly numbers.
+      const mult = Number(body.multiplier) || 300;
+      const nice = (p) => (p < 10 ? Math.max(0.5, Math.round(p * 2) / 2) : p < 100 ? Math.round(p) : Math.round(p / 5) * 5);
+      const list = await c.services.find({ providerRate: { $gt: 0 } }).toArray();
+      for (const v of list) {
+        await c.services.updateOne({ _id: v._id }, { $set: { pointsPer1000: nice(v.providerRate * mult), active: true, updatedAt: t } });
+      }
+      return { ok: true, priced: list.length };
+    }
     case 'store/search': {
       // The panel's catalogue is big; return only the matches.
       const q = String(body.q || '').trim().toLowerCase();

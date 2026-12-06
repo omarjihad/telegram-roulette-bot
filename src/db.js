@@ -18,6 +18,7 @@ export function cols(db) {
     broadcasts: db.collection('mfbroadcasts'),
     services: db.collection('mfservices'),
     orders: db.collection('mforders'),
+    payments: db.collection('mfpayments'),
   };
 }
 
@@ -33,6 +34,7 @@ export async function ensureIndexes(c) {
     c.referrals.createIndex({ referrerTelegramId: 1, status: 1 }),
     c.orders.createIndex({ telegramId: 1, createdAt: -1 }),
     c.orders.createIndex({ status: 1, updatedAt: 1 }),
+    c.payments.createIndex({ chargeId: 1 }, { unique: true }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -49,7 +51,25 @@ export const DEFAULT_SETTINGS = {
   news_channel: '',
   store_enabled: '1',
   store_daily_limit: '10',
+  stars_enabled: '1',
+  stars_rate: '1',            // points per star
+  stars_min: '10',
+  price_multiplier: '300',    // auto price: points per 1000 = panel cost in $ × this
 };
+
+// The recommended points system (one tap in admin). See README for the reasoning.
+export const RECOMMENDED = {
+  daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.5',
+  ad_reward: '0.05',
+  ad_daily_limit: '10',
+  referral_reward: '1',
+  link_task_wait: '15',
+  store_daily_limit: '5',
+  stars_rate: '1',
+  stars_min: '10',
+  price_multiplier: '300',
+};
+export const RECOMMENDED_TASK_REWARD = 0.25;
 
 /** Settings of the new bot; the first time they're seeded from the old bot's settings. */
 export async function getSettings(c) {

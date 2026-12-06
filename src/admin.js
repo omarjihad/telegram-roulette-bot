@@ -1,5 +1,5 @@
 // Admin API (owner + developers), used by the admin tab of the Mini App.
-import { addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
+import { RECOMMENDED, RECOMMENDED_TASK_REWARD, addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
 import { ApiError, TASK_TYPES, taskView } from './api.js';
 import { normalizeChat, resolveChatAsAdmin, tg } from './tg.js';
 import { handleStoreAdmin } from './store.js';
@@ -32,7 +32,7 @@ export async function handleAdmin(x, path, body, auth) {
   switch (path) {
     case 'stats': {
       const day = new Date(Date.now() - 24 * 3600 * 1000);
-      const [users, new24, active24, blocked, pts, refs, taskClaims] = await Promise.all([
+      const [users, new24, active24, blocked, pts, refs, taskClaims, stars] = await Promise.all([
         c.users.countDocuments({}),
         c.users.countDocuments({ createdAt: { $gt: day } }),
         c.users.countDocuments({ lastSeenAt: { $gt: day } }),
@@ -40,8 +40,9 @@ export async function handleAdmin(x, path, body, auth) {
         c.users.aggregate([{ $group: { _id: null, sum: { $sum: '$spinPoints' } } }]).toArray(),
         c.referrals.countDocuments({ status: 'qualified' }),
         c.usertasks.countDocuments({ isRevoked: { $ne: true } }),
+        c.payments.aggregate([{ $group: { _id: null, sum: { $sum: '$stars' } } }]).toArray(),
       ]);
-      return { users, new24, active24, blocked, points: round3(pts[0] ? pts[0].sum : 0), refs, taskClaims, role };
+      return { users, new24, active24, blocked, points: round3(pts[0] ? pts[0].sum : 0), refs, taskClaims, stars: stars[0] ? stars[0].sum : 0, role };
     }
 
     // ---------- tasks
@@ -154,6 +155,17 @@ export async function handleAdmin(x, path, body, auth) {
       if ('news_channel' in v) v.news_channel = v.news_channel ? normalizeChat(v.news_channel) || '' : '';
       await setSettings(c, v);
       return { settings: await getSettings(c) };
+    }
+
+    case 'economy/apply': {
+      if (role !== 'owner') throw new ApiError('المالك بس يكدر يغيّر نظام النقاط', 403);
+      await setSettings(c, RECOMMENDED);
+      let tasks = 0;
+      if (body.tasks) {
+        const r = await c.tasks.updateMany({ taskType: { $in: TASK_TYPES } }, { $set: { rewardPoints: RECOMMENDED_TASK_REWARD, updatedAt: t } });
+        tasks = r.modifiedCount;
+      }
+      return { ok: true, tasks, settings: await getSettings(c) };
     }
 
     // ---------- admins (owner only)
