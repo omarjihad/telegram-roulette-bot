@@ -7,6 +7,7 @@ import { handleStoreAdmin, panel } from './store.js';
 // Asks the panel to cancel an order too (not every service allows it; errors are ignored).
 const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
 import { handleFundAdmin } from './fund.js';
+import { applyRefund, syncRefunds } from './stars.js';
 
 const payView = (p) => ({ chargeId: p.chargeId, stars: p.stars, points: p.points, refunded: !!p.refunded, at: new Date(p.createdAt).getTime() });
 const adminOrderView = (o) => ({ id: String(o._id), service: o.serviceName, quantity: o.quantity, cost: o.cost, refunded: o.refunded || 0, status: o.status, link: o.link, at: new Date(o.createdAt).getTime() });
@@ -136,18 +137,19 @@ export async function handleAdmin(x, path, body, auth) {
     case 'users/find': {
       const u = await findUser(c, body.q);
       const id = u.telegramId;
+      const ledgerSum = await c.ledger.aggregate([{ $match: { telegramId: id } }, { $group: { _id: null, sum: { $sum: '$amount' }, n: { $sum: 1 } } }]).toArray();
       const [refs, payments, orders, ledger, campaigns, tasks] = await Promise.all([
         c.referrals.countDocuments({ referrerTelegramId: id, status: 'qualified' }),
         c.payments.find({ telegramId: id }).sort({ createdAt: -1 }).limit(10).toArray(),
         c.orders.find({ telegramId: id }).sort({ createdAt: -1 }).limit(10).toArray(),
-        c.ledger.find({ telegramId: id }).sort({ createdAt: -1 }).limit(15).toArray(),
+        c.ledger.find({ telegramId: id }).sort({ createdAt: -1 }).limit(30).toArray(),
         c.campaigns.countDocuments({ ownerId: id }),
         c.usertasks.countDocuments({ telegramId: id, isRevoked: { $ne: true } }),
       ]);
       return {
         user: {
           id, name: displayName(u), points: round3(u.spinPoints), banned: !!u.isBanned, banReason: u.banReason || null, refs, blocked: !!u.botBlocked,
-          campaigns, tasks, createdAt: u.createdAt ? new Date(u.createdAt).getTime() : null, lastSeen: u.lastSeenAt ? new Date(u.lastSeenAt).getTime() : null,
+          campaigns, tasks, ledgerSum: round3(ledgerSum[0] ? ledgerSum[0].sum : 0), ledgerCount: ledgerSum[0] ? ledgerSum[0].n : 0, createdAt: u.createdAt ? new Date(u.createdAt).getTime() : null, lastSeen: u.lastSeenAt ? new Date(u.lastSeenAt).getTime() : null,
           payments: payments.map(payView), orders: orders.map(adminOrderView), ledger: ledger.map((l) => ({ amount: l.amount, reason: l.reason, at: new Date(l.createdAt).getTime() })),
         },
       };
@@ -175,11 +177,14 @@ export async function handleAdmin(x, path, body, auth) {
       if (!p) throw new ApiError('الدفعة غير موجودة', 404);
       if (p.refunded) throw new ApiError('هاي الدفعة مرجّعة من قبل', 409);
       const r = await tg(env, 'refundStarPayment', { user_id: p.telegramId, telegram_payment_charge_id: p.chargeId });
-      if (!r.ok) throw new ApiError('تيليجرام رفض الإرجاع: ' + (r.description || ''), 422);
-      await c.payments.updateOne({ _id: p._id }, { $set: { refunded: true, refundedAt: t, refundedBy: me } });
-      await addPoints(c, p.telegramId, -p.points, `إرجاع ${p.stars} ⭐ (انسحبت النقاط)`);
-      await sendMessage(env, c, p.telegramId, `↩️ رجعتلك <b>${p.stars}</b> ⭐ وانسحبت <b>${p.points}</b> نقطة من رصيدك.`);
+      // Already refunded somewhere else? Still take the points back.
+      if (!r.ok && !/ALREADY_REFUNDED/i.test(r.description || '')) throw new ApiError('تيليجرام رفض الإرجاع: ' + (r.description || ''), 422);
+      await applyRefund(x, p.chargeId, { by: me });
       return { ok: true };
+    }
+    case 'stars/sync': {
+      const n = await syncRefunds(x);
+      return { ok: true, fixed: n };
     }
 
     // ---------- rashq orders: give the points back by hand

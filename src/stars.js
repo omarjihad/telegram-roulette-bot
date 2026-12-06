@@ -59,3 +59,39 @@ export async function onPaid({ env, c }, msg) {
   await addPoints(c, msg.from.id, points, `شحن ${pay.total_amount} ⭐`);
   await sendMessage(env, c, msg.chat.id, `✅ وصلت ${pay.total_amount} ⭐ وانضافت <b>${points}</b> نقطة لرصيدك. شكراً لدعمك 💛`);
 }
+
+/**
+ * A Stars payment was refunded (by the admin button, by Telegram, or from any other tool):
+ * mark it once and take its points back. The balance may go below zero if they were already spent.
+ */
+export async function applyRefund({ env, c }, chargeId, { by = null, notify = true } = {}) {
+  const p = await c.payments.findOne({ chargeId: String(chargeId) });
+  if (!p) return false;
+  const r = await c.payments.updateOne({ _id: p._id, refunded: { $ne: true } }, { $set: { refunded: true, refundedAt: new Date(), refundedBy: by } });
+  if (!r.modifiedCount) return false;
+  await addPoints(c, p.telegramId, -p.points, `إرجاع ${p.stars} ⭐ (انسحبت النقاط)`);
+  if (notify) await sendMessage(env, c, p.telegramId, `↩️ رجعتلك <b>${p.stars}</b> ⭐ وانسحبت <b>${p.points}</b> نقطة من رصيدك.`);
+  return true;
+}
+
+/** Telegram tells the bot about a refund with a "refunded_payment" service message. */
+export async function onRefunded(x, msg) {
+  const rp = msg.refunded_payment;
+  if (rp && rp.currency === 'XTR') await applyRefund(x, rp.telegram_payment_charge_id);
+}
+
+/** Catches refunds the bot didn't hear about: Telegram's own list of the bot's Star transactions. */
+export async function syncRefunds(x) {
+  let done = 0;
+  for (let offset = 0; offset < 500; offset += 100) {
+    const r = await tg(x.env, 'getStarTransactions', { offset, limit: 100 });
+    if (!r.ok) break;
+    const list = r.result.transactions || [];
+    for (const t of list) {
+      // An outgoing transaction to a user with the payment's id is its refund.
+      if (t.receiver && t.receiver.type === 'user' && (await applyRefund(x, t.id))) done++;
+    }
+    if (list.length < 100) break;
+  }
+  return done;
+}

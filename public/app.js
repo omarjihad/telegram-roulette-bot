@@ -811,8 +811,11 @@
     const drawStars = async () => {
       const box = form('starsBox');
       const r = await api('admin/stars/list');
-      box.innerHTML = `<div class="card balance-bar"><span>مجموع النجوم (بدون المرجّعة)</span><b>⭐ ${fmt(r.total)}</b></div>` +
+      box.innerHTML = `<div class="card balance-bar"><span>مجموع النجوم (بدون المرجّعة)</span><b>⭐ ${fmt(r.total)}</b></div>
+        <button class="btn btn-secondary" id="starsSync">🔄 فحص الاسترجاعات (ياخذ نقاط أي نجوم مرجّعة)</button>` +
         (r.payments.map((p) => `<div class="row"><span><bdi>${esc(p.user)}</bdi> · ⭐ ${fmt(p.stars)}<small>${p.userId} · ${ago(p.at)}</small></span>${p.refunded ? '<span class="badge revoked">مرجّعة</span>' : `<button class="btn btn-danger btn-sm" data-sref="${esc(p.chargeId)}">↩️ إرجاع</button>`}</div>`).join('') || '<p class="muted">ماكو مدفوعات بعد.</p>');
+      const sy = form('starsSync');
+      sy.onclick = () => busy(sy, async () => { const x = await api('admin/stars/sync'); toast(x.fixed ? `↩️ انسحبت نقاط ${x.fixed} دفعة مرجّعة` : '✅ ماكو استرجاعات ناقصة'); drawStars(); });
       box.querySelectorAll('[data-sref]').forEach((b) => (b.onclick = () => {
         const run = () => busy(b, async () => { await api('admin/stars/refund', { chargeId: b.dataset.sref }); toast('↩️ رجعت النجوم وانسحبت النقاط'); drawStars(); });
         if (TG && TG.showConfirm) TG.showConfirm('ترجع النجوم لصاحبها وتنسحب نقاطها؟', (ok) => ok && run()); else run();
@@ -867,6 +870,7 @@
         ${u.orders.length ? u.orders.map((o) => `<div class="row"><span>${ORD[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref="${o.id}">↩️ رجّع نقاطه</button>` : ''}</div>`).join('') : '<p class="muted" style="margin:0">ماكو طلبات.</p>'}
 
         <h3 style="margin:4px 0 0">📜 آخر حركاته</h3>
+        ${Math.abs(u.points - u.ledgerSum) > 0.001 ? `<div class="card" style="padding:10px;font-size:12.5px;line-height:1.7;border-color:rgba(251,191,36,.5)">⚠️ رصيده (${fmt(u.points)}) يختلف عن مجموع سجله بالبوت الجديد (${fmt(u.ledgerSum)}). الفرق ${fmt(Math.round((u.points - u.ledgerSum) * 1000) / 1000)} تغيّر من مكان ثاني: نقاط قبل البوت الجديد، أو التصفير، أو البوت القديم إذا بعده شغال.</div>` : '<p class="muted" style="margin:0;font-size:12px">✅ رصيده مطابق لسجله.</p>'}
         ${u.ledger.length ? u.ledger.map((l) => `<div class="row"><span>${esc(l.reason)}<small>${ago(l.at)}</small></span><span class="${l.amount >= 0 ? 'plus' : 'minus'}">${l.amount >= 0 ? '+' : ''}${fmt(l.amount)}</span></div>`).join('') : '<p class="muted" style="margin:0">ماكو حركات.</p>'}
 
         <button class="btn ${u.banned ? 'btn-secondary' : 'btn-danger'}" id="banBtn">${u.banned ? '✅ فك الحظر' : '🚫 حظر'}</button></div>`;

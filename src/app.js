@@ -5,6 +5,7 @@ import { ApiError, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
 import { runOrders } from './store.js';
+import { syncRefunds } from './stars.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -45,6 +46,7 @@ export async function handle(request, env, db) {
     if (path === '/__cron') {
       if (!sameSecret(request.headers.get('x-cron-key'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
       await runOrders(x).catch((e) => console.error('orders', e));
+      if (new Date().getUTCMinutes() % 10 === 0) await syncRefunds(x).catch((e) => console.error('refunds', e));
       await runBroadcast(x);
       return new Response('ok');
     }

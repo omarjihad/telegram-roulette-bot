@@ -2,7 +2,7 @@
 import { upsertUser } from './db.js';
 import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
 import { appUrl as fixAppUrl, tg } from './tg.js';
-import { onPaid, onPreCheckout } from './stars.js';
+import { onPaid, onPreCheckout, onRefunded } from './stars.js';
 import { onFundLeave } from './fund.js';
 import { BOT_COMMANDS, handleChat } from './chat.js';
 
@@ -20,6 +20,7 @@ export async function handleUpdate(x, update, appUrl) {
 
   if (update.pre_checkout_query) return onPreCheckout(x, update.pre_checkout_query);
   if (update.message?.successful_payment) return onPaid(x, update.message);
+  if (update.message?.refunded_payment) return onRefunded(x, update.message);
 
   if (update.callback_query) return handleChat(x, update, appUrl);
 
