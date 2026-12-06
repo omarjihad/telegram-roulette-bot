@@ -27,6 +27,7 @@ export async function handle(request, env, db) {
   const x = { env, c, db };
   try {
     await ensureIndexes(c);
+    await ensureWebhook(env, c, url.origin);
 
     if (path === '/tg' && request.method === 'POST') {
       if (!sameSecret(request.headers.get('x-telegram-bot-api-secret-token'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
@@ -63,6 +64,18 @@ export async function handle(request, env, db) {
     console.error(e);
     return json({ ok: false, code: 'SERVER', message: 'صار خطأ، حاول مرة ثانية' }, 500);
   }
+}
+
+// Re-points the webhook when the bot starts listening to new update types, so nobody has to open /setup again.
+const WEBHOOK_LAYOUT = 'v4:callback_query';
+let webhookChecked = false;
+async function ensureWebhook(env, c, origin) {
+  if (webhookChecked || !/^https:\/\//.test(origin) || origin.includes('internal')) return;
+  webhookChecked = true;
+  const doc = await c.settings.findOne({ _id: 'main' });
+  if (doc && doc.webhook_layout === WEBHOOK_LAYOUT && doc.webhook_origin === origin) return;
+  const r = await setupBot(env, origin).catch(() => null);
+  if (r && r.webhook && r.webhook.ok) await c.settings.updateOne({ _id: 'main' }, { $set: { webhook_layout: WEBHOOK_LAYOUT, webhook_origin: origin } }, { upsert: true });
 }
 
 /** Every minute: send the next slice of a running broadcast. */

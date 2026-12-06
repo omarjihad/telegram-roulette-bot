@@ -21,6 +21,7 @@ export function cols(db) {
     payments: db.collection('mfpayments'),
     campaigns: db.collection('mfcampaigns'),
     joins: db.collection('mfjoins'),
+    chatState: db.collection('mfchatstate'),
   };
 }
 
@@ -40,6 +41,7 @@ export async function ensureIndexes(c) {
     c.joins.createIndex({ campaignId: 1, telegramId: 1 }, { unique: true }),
     c.joins.createIndex({ telegramId: 1, chatId: 1 }),
     c.campaigns.createIndex({ status: 1, createdAt: 1 }),
+    c.chatState.createIndex({ telegramId: 1 }, { unique: true }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);

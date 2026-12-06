@@ -67,7 +67,7 @@
   // ---------- nav (lucide-style icons, inline)
   const ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
-    tasks: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    tasks: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
     store: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
     fund: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
     refs: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -75,7 +75,7 @@
     admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   };
   function drawNav() {
-    const items = [['home', 'الرئيسية'], ['tasks', 'المهام'], ['store', 'الرشق'], ['fund', 'التمويل'], ['refs', 'إحالاتي']];
+    const items = [['home', 'الرئيسية'], ['tasks', 'تجميع النقاط'], ['store', 'الرشق'], ['fund', 'التمويل']];
     if (me && me.isAdmin) items.push(['admin', 'الإدارة']);
     $nav.innerHTML = items.map(([k, l]) => `<button class="nav-item ${tab === k ? 'active' : ''}" data-tab="${k}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg><span>${l}</span></button>`).join('');
@@ -85,10 +85,21 @@
     const b = e.target.closest('[data-tab]');
     if (!b) return;
     haptic();
+    collectSub = null;
     go(b.dataset.tab);
   });
+  // "🔙" on sub pages: back to the تجميع النقاط menu (or wherever the user came from).
+  const backBtn = () => '<button class="back-btn" data-back>🔙 رجوع</button>';
+  $page.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-back]')) return;
+    haptic();
+    if (tab === 'tasks' && collectSub) { collectSub = null; pageTasks(); } else go(prevTab === tab ? 'home' : prevTab || 'home');
+  });
 
+  let prevTab = 'home', collectSub = null;
   function go(t) {
+    if (t !== tab) prevTab = tab;
+    if (t === 'tasks' && tab !== 'tasks') collectSub = null;
     tab = t;
     drawNav();
     ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin }[t] || pageHome)();
@@ -186,7 +197,7 @@
 
       <div class="tiles">
         <button class="art-tile" data-go="tasks"><span class="art-bg" style="background-image:url(/art/tasks.svg)"></span><span class="art-shade"></span>
-          <span class="ico">🎯</span><strong>المهام</strong><small>اشترك واكسب نقاط</small></button>
+          <span class="ico">💰</span><strong>تجميع النقاط</strong><small>مهام، دخول يومي، دعوات</small></button>
         <button class="art-tile" data-go="refs"><span class="art-bg" style="background-image:url(/art/referrals.svg)"></span><span class="art-shade"></span>
           <span class="ico">👥</span><strong>ادعُ أصدقاءك</strong><small>نقاط عن كل صديق</small></button>
       </div>
@@ -230,7 +241,70 @@
 
   // ---------- tasks
   const started = {};
+
+  // ---------- تجميع النقاط: a menu that opens each way of earning
   async function pageTasks() {
+    if (collectSub === 'list') return pageTaskList();
+    if (collectSub === 'fund') return pageFundEarn();
+    if (collectSub === 'daily') return pageDaily();
+    render(`<h1 class="page-title">💰 تجميع النقاط</h1><div class="loader"><span></span></div>`);
+    let t;
+    try { [t] = await Promise.all([api('tasks'), refreshMe()]); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'tasks' || collectSub) return;
+    const d = me.daily;
+    const open = t.tasks.filter((x) => !x.done).length;
+    const item = (k, ico, title, sub, badge) => `<button class="menu-item" data-cs="${k}"><span class="mi-ico">${ico}</span><span class="mi-main"><strong>${title}</strong><small>${sub}</small></span>${badge ? `<span class="mi-badge">${badge}</span>` : ''}<span class="arrow">←</span></button>`;
+    render(`<h1 class="page-title">💰 تجميع النقاط</h1><p class="page-sub">اختار طريقة واجمع نقاط تصرفها بالرشق والتمويل.</p>
+      <div class="card balance-bar"><span>رصيدك</span><b>${fmt(me.user.points)} نقطة</b></div>
+      <div class="menu">
+        ${item('daily', '🔥', 'الدخول اليومي', d.canClaim ? `جائزتك جاهزة: ${fmt(d.rewards[d.day - 1])} نقطة` : 'استلمت جائزة اليوم ✅', d.canClaim ? '1' : '')}
+        ${item('list', '🎯', 'المهام', open ? `${open} مهمة متاحة` : 'خلصت كل المهام ✅', open ? String(open) : '')}
+        ${item('fund', '📈', 'قنوات ممولة', (t.fund || []).length ? `${t.fund.length} قناة تنطيك نقاط` : 'ماكو قنوات هسه', (t.fund || []).length ? String(t.fund.length) : '')}
+        ${item('refs', '👥', 'الإحالات', `ادعُ أصدقاءك · ${me.stats.refs} دعوة`, '')}
+        ${item('stars', '⭐', 'شحن بالنجوم', 'كل نجمة = نقطة، فوراً', '')}
+        ${item('history', '📜', 'سجل النقاط', 'كل حركات رصيدك', '')}
+      </div>`);
+    $page.querySelectorAll('[data-cs]').forEach((b) => (b.onclick = async () => {
+      haptic();
+      const k = b.dataset.cs;
+      if (k === 'refs' || k === 'history') return go(k);
+      if (k === 'stars') {
+        try { const st = await api('store'); if (st.stars && st.stars.enabled) starsSheet(st.stars); else toast('الشحن بالنجوم متوقف حالياً', true); } catch (e) { toast(e.message, true); }
+        return;
+      }
+      collectSub = k; pageTasks();
+    }));
+  }
+
+  async function pageFundEarn() {
+    render(`${backBtn()}<h1 class="page-title">📈 قنوات ممولة</h1><div class="loader"><span></span></div>`);
+    let d;
+    try { d = await api('fund'); } catch (e) { return render(`${backBtn()}<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'tasks' || collectSub !== 'fund') return;
+    render(`${backBtn()}<h1 class="page-title">📈 قنوات ممولة</h1><p class="page-sub">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(d.cfg.reward)} نقطة. إذا طلعت تنخصم.</p>
+      ${d.open.length ? joinRows(d.open) : '<div class="empty"><b>📭</b>ماكو قنوات هسه، ارجع بعد شوية</div>'}`);
+    bindJoins(d.open, pageFundEarn);
+  }
+
+  async function pageDaily() {
+    await refreshMe();
+    if (tab !== 'tasks' || collectSub !== 'daily') return;
+    const d = me.daily;
+    const streak = d.rewards.map((r, i) => { const n = i + 1; const cls = d.canClaim ? (n < d.day ? 'done' : n === d.day ? 'now' : '') : (n <= d.day ? 'done' : ''); return `<i class="${cls}">${fmt(r)}</i>`; }).join('');
+    render(`${backBtn()}<h1 class="page-title">🔥 الدخول اليومي</h1><p class="page-sub">ادخل كل يوم، والجائزة تكبر يوم بعد يوم. إذا فوتت يوم ترجع من الأول.</p>
+      <section class="hero-card"><div class="hero-art">🔥</div><div class="hero-body">
+        <span class="label">اليوم ${d.day || 1} من ${d.rewards.length}</span>
+        <h2>${d.canClaim ? `جائزتك: ${fmt(d.rewards[(d.day || 1) - 1])} نقطة` : 'استلمت جائزة اليوم ✅'}</h2>
+        <div class="streak">${streak}</div>
+        ${d.canClaim ? '<button class="btn btn-primary" id="claimD">🎁 استلم</button>' : `<span class="countdown" id="cdD">⏳ ${timeLeft(d.nextAt - Date.now())}</span>`}
+      </div></section>`);
+    const cb = document.getElementById('claimD');
+    if (cb) cb.onclick = async () => { cb.disabled = true; try { const r = await api('daily/claim'); notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`); pageDaily(); } catch (e) { toast(e.message, true); cb.disabled = false; } };
+    const cd = document.getElementById('cdD');
+    if (cd) timers.push(setInterval(() => { const left = d.nextAt - Date.now(); if (left <= 0) return pageDaily(); cd.textContent = `⏳ ${timeLeft(left)}`; }, 1000));
+  }
+
+  async function pageTaskList() {
     render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p><div class="loader"><span></span></div>`);
     let data;
     try { data = await api('tasks'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
@@ -246,7 +320,7 @@
           <button class="btn btn-primary btn-sm" data-claim="${t.id}">${t.type === 'link' ? 'استلم' : 'تحقق'}</button>`}</div></div>`;
     }).join('');
     const fundList = data.fund || [];
-    render(`<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p>
+    render(`${backBtn()}<h1 class="page-title">🎯 المهام</h1><p class="page-sub">سوِّ المهمة واضغط تحقق حتى تنضاف نقاطك.</p>
       ${list}
       ${fundList.length ? `<h3 class="sec-title">📈 قنوات ممولة</h3>${joinRows(fundList)}` : ''}
       ${!list && !fundList.length ? '<div class="empty"><b>🎯</b>ماكو مهام هسه، ارجع بعدين</div>' : ''}
@@ -266,10 +340,10 @@
       try {
         const r = await api('tasks/claim', { id: t.id });
         notify('success'); toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
-        refreshMe(); pageTasks();
+        refreshMe(); pageTaskList();
       } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
     }));
-    bindJoins(fundList, pageTasks);
+    bindJoins(fundList, pageTaskList);
   }
 
   // ---------- store (funding)
@@ -478,7 +552,7 @@
     try { r = await api('referrals'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'refs') return;
     const st = { qualified: 'محسوبة', pending: 'بالانتظار', revoked: 'ملغية', rejected: 'مرفوضة' };
-    render(`<h1 class="page-title">👥 إحالاتي</h1>
+    render(`${backBtn()}<h1 class="page-title">👥 الإحالات</h1>
       <p class="page-sub">عن كل صديق يدخل من رابطك ويكمل الاشتراك تاخذ <b style="color:var(--accent-glow)">${fmt(r.reward)}</b> نقطة.</p>
       <div class="card"><h3>🔗 رابط دعوتك</h3>
         ${r.link ? `<div class="link-box"><span style="flex:1">${esc(r.link)}</span></div>
@@ -511,7 +585,7 @@
     let r;
     try { r = await api('history'); } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'history') return;
-    render(`<h1 class="page-title">📜 السجل</h1>
+    render(`${backBtn()}<h1 class="page-title">📜 السجل</h1>
       <div class="card"><div class="row"><span>رصيدك الحالي</span><b style="color:var(--accent-glow);font-size:20px">${fmt(me.user.points)}</b></div></div>
       <div class="card">${r.items.length ? r.items.map((i) => `<div class="row"><span>${esc(i.reason)}<small>${ago(i.created_at)}</small></span>
         <span class="${i.amount >= 0 ? 'plus' : 'minus'}">${i.amount >= 0 ? '+' : ''}${fmt(i.amount)}</span></div>`).join('') : '<div class="empty"><b>📭</b>ماكو حركات بعد</div>'}</div>`);

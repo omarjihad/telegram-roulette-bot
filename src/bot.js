@@ -1,9 +1,10 @@
 // Telegram webhook: /start, invites and join/leave events.
-import { displayName, getSettings, upsertUser } from './db.js';
+import { upsertUser } from './db.js';
 import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
-import { appUrl as fixAppUrl, escapeHtml, sendMessage, tg } from './tg.js';
+import { appUrl as fixAppUrl, tg } from './tg.js';
 import { onPaid, onPreCheckout } from './stars.js';
 import { onFundLeave } from './fund.js';
+import { BOT_COMMANDS, handleChat } from './chat.js';
 
 export async function webhookSecret(env) {
   if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
@@ -11,9 +12,6 @@ export async function webhookSecret(env) {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
 }
 
-function openButton(appUrl, text = '🚀 فتح البوت') {
-  return appUrl ? { reply_markup: { inline_keyboard: [[{ text, web_app: { url: appUrl } }]] } } : {};
-}
 
 const IN = new Set(['creator', 'administrator', 'member', 'restricted']);
 
@@ -23,30 +21,17 @@ export async function handleUpdate(x, update, appUrl) {
   if (update.pre_checkout_query) return onPreCheckout(x, update.pre_checkout_query);
   if (update.message?.successful_payment) return onPaid(x, update.message);
 
+  if (update.callback_query) return handleChat(x, update, appUrl);
+
   if (update.message?.chat?.type === 'private' && update.message.from) {
     const msg = update.message;
     const text = msg.text || '';
-    const { user, isNew } = await upsertUser(c, msg.from);
     if (text.startsWith('/start')) {
-      const payload = text.split(/\s+/)[1] || '';
-      await registerReferral(c, user, parseRefToken(payload), isNew);
+      // Invites only count for brand-new users, so register them before anything else.
+      const { user, isNew } = await upsertUser(c, msg.from);
+      await registerReferral(c, user, parseRefToken(text.split(/\s+/)[1] || ''), isNew);
     }
-    if (user.isBanned) return sendMessage(env, c, msg.chat.id, '🚫 أنت محظور من استخدام هذا البوت.');
-    const s = await getSettings(c);
-    if (s.maintenance === '1' && Number(env.OWNER_ID) !== user.telegramId) {
-      return sendMessage(env, c, msg.chat.id, '🔧 البوت بالصيانة حالياً، ارجع بعد شوية.');
-    }
-    const welcome =
-      `أهلاً <b>${escapeHtml(displayName(user))}</b> 👋\n\n` +
-      '🎯 سوِّ المهام واجمع نقاط\n🔥 ادخل كل يوم واستلم جائزتك\n👥 ادعُ أصدقاءك وخذ نقاط عن كل واحد\n\n' +
-      '🚀 اصرف نقاطك على رشق قناتك: أعضاء، مشاهدات، تفاعلات وغيرها!';
-    const res = await sendMessage(env, c, msg.chat.id, welcome, openButton(appUrl));
-    // If the button is refused (bad APP_URL), still answer without it.
-    if (!res.ok && res.error_code === 400) {
-      console.error('start reply refused:', res.description);
-      await sendMessage(env, c, msg.chat.id, welcome);
-    }
-    return res;
+    return handleChat(x, update, appUrl);
   }
 
   // The user blocked / unblocked the bot.
@@ -78,11 +63,11 @@ export async function setupBot(env, origin) {
   results.webhook = await tg(env, 'setWebhook', {
     url: origin + '/tg',
     secret_token: await webhookSecret(env),
-    allowed_updates: ['message', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
+    allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
     drop_pending_updates: false,
   });
   results.menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'فتح البوت', web_app: { url: appUrl } } });
-  results.commands = await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'تشغيل البوت' }] });
+  results.commands = await tg(env, 'setMyCommands', { commands: BOT_COMMANDS });
   results.me = await tg(env, 'getMe');
   return results;
 }
