@@ -8,18 +8,33 @@ import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from 
 export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
 const ACTIVE = ['pending', 'processing'];
 
-// ---------- SMM panel (API v2)
-export async function panel(env, action, params = {}) {
-  const key = String(env.SMM_API_KEY || '').trim();
-  if (!key) throw new ApiError('البوت ما يشوف SMM_API_KEY: ضيفه بالـ Worker من Settings ← Variables and Secrets (مو Build variables) كـ Secret، واضغط Deploy', 503, 'NO_PANEL');
-  const url = String(env.SMM_API_URL || 'https://smm8.com/api/v2').trim();
-  const body = new URLSearchParams({ key, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
-  let r, data;
+// ---------- SMM panels (API v2). Up to 3: SMM_API_KEY (+SMM_API_URL), SMM2_API_URL + SMM2_API_KEY, SMM3_…
+const DEFAULT_URL = 'https://smm8.com/api/v2';
+function panelConf(env, n = 1) {
+  const p = n === 1 ? 'SMM' : `SMM${n}`;
+  const key = String(env[`${p}_API_KEY`] || '').trim();
+  const url = String(env[`${p}_API_URL`] || (n === 1 ? DEFAULT_URL : '')).trim();
+  return key && url ? { n, key, url, name: (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } })() } : null;
+}
+/** The panels that are set up, e.g. [{ n: 1, name: 'smm8.com' }, { n: 2, name: 'prosmm.io' }]. */
+export function panels(env) {
+  return [1, 2, 3].map((n) => panelConf(env, n)).filter(Boolean);
+}
+
+export async function panel(env, action, params = {}, n = 1) {
+  const conf = panelConf(env, Number(n) || 1);
+  if (!conf) {
+    throw new ApiError(Number(n) > 1
+      ? `اللوحة ${n} مو مضبوطة: ضيف SMM${n}_API_URL و SMM${n}_API_KEY بإعدادات الـ Worker`
+      : 'البوت ما يشوف SMM_API_KEY: ضيفه بالـ Worker من Settings ← Variables and Secrets (مو Build variables) كـ Secret، واضغط Deploy', 503, 'NO_PANEL');
+  }
+  const body = new URLSearchParams({ key: conf.key, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
+  let data;
   try {
-    r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    const r = await fetch(conf.url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
     data = await r.json();
   } catch {
-    throw new ApiError('لوحة الرشق ما ترد حالياً', 502, 'PANEL_DOWN');
+    throw new ApiError(`لوحة الرشق (${conf.name}) ما ترد حالياً`, 502, 'PANEL_DOWN');
   }
   return data;
 }
@@ -105,7 +120,7 @@ export async function handleStore(x, path, body, user, s) {
       if (!paid.modifiedCount) throw new ApiError(`نقاطك ما تكفي: تحتاج ${cost} نقطة`, 402, 'NO_POINTS');
       const t = new Date();
       const order = {
-        telegramId: user.telegramId, serviceId: service._id, serviceName: service.name, providerServiceId: service.providerServiceId,
+        telegramId: user.telegramId, serviceId: service._id, serviceName: service.name, providerServiceId: service.providerServiceId, panel: service.panel || 1,
         link, quantity, cost, status: 'pending', providerOrderId: null, remains: null, refunded: 0, day: baghdadDay(), createdAt: t, updatedAt: t,
       };
       const { insertedId } = await c.orders.insertOne(order);
@@ -113,7 +128,7 @@ export async function handleStore(x, path, body, user, s) {
 
       let res;
       try {
-        res = await panel(env, 'add', { service: service.providerServiceId, link, quantity });
+        res = await panel(env, 'add', { service: service.providerServiceId, link, quantity }, service.panel || 1);
       } catch (e) {
         res = { error: e.message };
       }
@@ -155,8 +170,14 @@ const AUTO = [
   { key: 'botstart', cat: 'بوتات', name: 'ستارت للبوت', test: (n) => /bot ?start|start ?bot/.test(n) && !/premium|mini ?app/.test(n) },
 ];
 
-async function autofill({ env, c }) {
-  const list = await panel(env, 'services');
+// Names that panels use for quick services; preferred over the cheapest (often slow) one.
+const FAST = /instant|fast|super ?fast|quick|speed|⚡|🚀|real ?time|start ?0|0-?\d+ ?min/i;
+const SLOW = /slow|drip|gradual|delay/i;
+const speedRank = (v) => (SLOW.test(v.name) ? 2 : FAST.test(v.name) ? 0 : 1);
+
+async function autofill({ env, c }, body = {}) {
+  const n = Number(body.panel) || 1;
+  const list = await panel(env, 'services', {}, n);
   if (!Array.isArray(list)) throw new ApiError('اللوحة رجعت خطأ: ' + (list && list.error ? list.error : 'غير معروف'), 502);
   const tgList = list.filter((v) => {
     const n = `${v.name} ${v.category}`.toLowerCase();
@@ -169,12 +190,13 @@ async function autofill({ env, c }) {
   const added = [];
   for (const g of AUTO) {
     if (have.has(g.key)) continue;
+    // Fastest kind first (instant/fast in the name), then the cheapest of those.
     const best = tgList
       .filter((v) => g.test(`${v.name} ${v.category}`.toLowerCase(), v))
-      .sort((a, b) => Number(a.rate) - Number(b.rate))[0];
+      .sort((a, b) => speedRank(a) - speedRank(b) || Number(a.rate) - Number(b.rate))[0];
     if (!best) continue;
     await c.services.insertOne({
-      autoKey: g.key, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
+      autoKey: g.key, panel: n, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
       name: g.name, category: g.cat, desc: '', pointsPer1000: nicePrice(Number(best.rate) * mult), min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
       providerRate: Number(best.rate), active: true, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
     });
@@ -189,11 +211,19 @@ export async function handleStoreAdmin(x, path, body) {
   const t = new Date();
   switch (path) {
     case 'store/panel': {
-      const bal = await panel(env, 'balance').catch((e) => ({ error: e.message }));
-      return { balance: bal.balance ?? null, currency: bal.currency || 'USD', error: bal.error || null, url: env.SMM_API_URL || 'https://smm8.com/api/v2' };
+      const list = panels(env);
+      if (!list.length) {
+        const e = await panel(env, 'balance').catch((err) => ({ error: err.message }));
+        return { panels: [], error: e.error || 'ماكو لوحة مضبوطة' };
+      }
+      const out = await Promise.all(list.map(async (p) => {
+        const bal = await panel(env, 'balance', {}, p.n).catch((err) => ({ error: err.message }));
+        return { n: p.n, name: p.name, balance: bal.balance ?? null, currency: bal.currency || 'USD', error: bal.error || null };
+      }));
+      return { panels: out, error: null };
     }
     case 'store/autofill':
-      return autofill(x);
+      return autofill(x, body);
     case 'store/autoprice': {
       // points per 1000 = panel cost ($ per 1000) × multiplier, rounded to friendly numbers.
       const mult = Number(body.multiplier) || Number((await getSettings(c)).price_multiplier) || 600;
@@ -207,7 +237,8 @@ export async function handleStoreAdmin(x, path, body) {
     case 'store/search': {
       // The panel's catalogue is big; return only the matches.
       const q = String(body.q || '').trim().toLowerCase();
-      const list = await panel(env, 'services');
+      const pn = Number(body.panel) || 1;
+      const list = await panel(env, 'services', {}, pn);
       if (!Array.isArray(list)) throw new ApiError('اللوحة رجعت خطأ: ' + (list && list.error ? list.error : 'غير معروف'), 502);
       const words = q.split(/\s+/).filter(Boolean);
       const found = list
@@ -217,12 +248,12 @@ export async function handleStoreAdmin(x, path, body) {
         })
         .sort((a, b) => Number(a.rate) - Number(b.rate))
         .slice(0, 40)
-        .map((v) => ({ id: v.service, name: v.name, category: v.category, rate: Number(v.rate), min: Number(v.min), max: Number(v.max), type: v.type || 'Default', refill: !!v.refill }));
+        .map((v) => ({ id: v.service, panel: pn, name: v.name, category: v.category, rate: Number(v.rate), min: Number(v.min), max: Number(v.max), type: v.type || 'Default', refill: !!v.refill, fast: FAST.test(v.name) && !SLOW.test(v.name) }));
       return { total: list.length, found };
     }
     case 'store/services': {
       const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
-      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, providerRate: v.providerRate, providerName: v.providerName || null })) };
+      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, panel: v.panel || 1, providerRate: v.providerRate, providerName: v.providerName || null })), panels: panels(env).map((p) => ({ n: p.n, name: p.name })) };
     }
     case 'store/add': {
       const providerServiceId = Number(body.providerServiceId);
@@ -235,7 +266,7 @@ export async function handleStoreAdmin(x, path, body) {
       if (!(pointsPer1000 > 0)) throw new ApiError('سعر النقاط لكل 1000 لازم يكون أكبر من صفر', 422);
       if (!(min >= 1) || !(max >= min)) throw new ApiError('الحد الأدنى والأعلى غلط', 422);
       await c.services.insertOne({
-        providerServiceId, name, category, desc: String(body.desc || '').trim().slice(0, 200), pointsPer1000, min, max,
+        providerServiceId, panel: [1, 2, 3].includes(Number(body.panel)) ? Number(body.panel) : 1, name, category, desc: String(body.desc || '').trim().slice(0, 200), pointsPer1000, min, max,
         providerRate: Number(body.rate) || null, linkKind: LINK_KINDS.includes(body.linkKind) ? body.linkKind : null, active: true, sort: Date.now(), createdAt: t, updatedAt: t,
       });
       return { ok: true };
@@ -273,12 +304,16 @@ export async function handleStoreAdmin(x, path, body) {
 
 // ---------- cron: follow orders, refund what wasn't delivered, tell the member
 export async function runOrders({ env, c }) {
-  if (!env.SMM_API_KEY) return;
-  const open = await c.orders.find({ status: 'processing', providerOrderId: { $ne: null } }).sort({ updatedAt: 1 }).limit(100).toArray();
+  for (const p of panels(env)) await runPanelOrders(env, c, p.n);
+}
+
+async function runPanelOrders(env, c, n) {
+  const filter = { status: 'processing', providerOrderId: { $ne: null }, ...(n === 1 ? { panel: { $in: [1, null] } } : { panel: n }) };
+  const open = await c.orders.find(filter).sort({ updatedAt: 1 }).limit(100).toArray();
   if (!open.length) return;
   let res;
   try {
-    res = await panel(env, 'status', { orders: open.map((o) => o.providerOrderId).join(',') });
+    res = await panel(env, 'status', { orders: open.map((o) => o.providerOrderId).join(',') }, n);
   } catch { return; }
   if (!res || typeof res !== 'object') return;
   for (const o of open) {

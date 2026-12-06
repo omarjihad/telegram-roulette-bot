@@ -740,10 +740,13 @@
     const drawStore = async () => {
       const box = form('storeBox');
       const [pn, sv, od] = await Promise.all([api('admin/store/panel'), api('admin/store/services'), api('admin/store/orders')]);
+      const curPanel = () => { const el = form('pSel'); return el ? Number(el.value) : 1; };
+      const pName = (n) => { const p = (sv.panels || []).find((x) => x.n === (n || 1)); return p && (sv.panels || []).length > 1 ? ` · لوحة ${p.n} (${p.name})` : ''; };
       box.innerHTML = `
-        ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : `<div class="card balance-bar"><span>رصيد اللوحة</span><b>${esc(pn.balance)} ${esc(pn.currency)}</b></div>`}
+        ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : pn.panels.map((p) => `<div class="card balance-bar"><span>${pn.panels.length > 1 ? `لوحة ${p.n}: ` : 'رصيد '}${esc(p.name)}</span><b>${p.error ? '⚠️ ' + esc(p.error) : esc(p.balance) + ' ' + esc(p.currency)}</b></div>`).join('')}
+        ${pn.panels && pn.panels.length > 1 ? `<label class="field">اللوحة اللي تجيب منها وتبحث بيها<select id="pSel">${pn.panels.map((p) => `<option value="${p.n}">لوحة ${p.n} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
         <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب خدمات تيليجرام تلقائياً</button>
-        <p class="muted" style="margin:0">يختار أرخص خدمة من كل نوع ويسعّرها تلقائياً (كلفة × ${esc(s.price_multiplier)}) وتشتغل فوراً. تكدر تغيّر أي سعر بإيدك.</p>
+        <p class="muted" style="margin:0">يختار لكل نوع أسرع خدمة (اللي اسمها بيه Instant أو Fast)، وإذا ماكو ياخذ الأرخص. يسعّرها تلقائياً (كلفة × ${esc(s.price_multiplier)}) وتشتغل فوراً. حتى تبدّل خدمة بطيئة: احذفها واضغط الزر مرة ثانية، أو ابحث واختار غيرها.</p>
         <button class="btn btn-secondary" id="autoPrice">💰 سعّر كل الخدمات تلقائياً (كلفة × ${esc(s.price_multiplier)})</button>
         <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
           <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
@@ -758,12 +761,12 @@
           <label class="field">نوع الرابط اللي يطلبه من العضو<select name="linkKind"><option value="">تلقائي حسب القسم</option><option value="channel">رابط قناة</option><option value="post">رابط منشور</option><option value="story">رابط ستوري</option><option value="bot">رابط بوت</option><option value="any">أي رابط</option></select></label>
           <div class="kv"><label class="field">نقاط لكل 1000<input name="price" type="number" step="0.001"></label>
             <label class="field">أقل كمية<input name="min" type="number"></label><label class="field">أعلى كمية<input name="max" type="number"></label></div>
-          <input type="hidden" name="rate">
+          <input type="hidden" name="rate"><input type="hidden" name="panel" value="1">
           <button class="btn btn-primary">✅ أضف للمتجر</button>
         </form>
         <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
         ${sv.services.length ? '<p class="muted" style="margin:0">اكتب سعر كل خدمة بالنقاط لكل 1000 بالمربع، وتنحفظ وتشتغل لحالها.</p>' : ''}
-        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · ${esc(v.link ? v.link.label : '')} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
+        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)}${pName(v.panel)} · ${esc(v.link ? v.link.label : '')} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
           <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
         ${od.orders.map((o) => `<div class="row"><span>${stOrder[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}${o.error ? ' · ' + esc(o.error) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref2="${o.id}">↩️ رجّع</button>` : ''}</div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
@@ -775,13 +778,13 @@
       form('fSearch').onsubmit = (e) => {
         e.preventDefault();
         busy(e.submitter, async () => {
-          const r = await api('admin/store/search', { q: e.target.q.value });
+          const r = await api('admin/store/search', { q: e.target.q.value, panel: curPanel() });
           const sb = form('searchBox');
-          sb.innerHTML = `<p class="muted">${r.found.length} نتيجة (من ${r.total}) — مرتبة من الأرخص</p>` + r.found.map((v, i) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>#${v.id} · $${v.rate}/1000 · ${v.min}–${v.max}${v.refill ? ' · تعويض' : ''}${v.type !== 'Default' ? ' · ⚠️ ' + esc(v.type) : ''}</small></span><button class="btn btn-primary btn-sm" data-pick="${i}">اختار</button></div>`).join('');
+          sb.innerHTML = `<p class="muted">${r.found.length} نتيجة (من ${r.total}) — مرتبة من الأرخص</p>` + r.found.map((v, i) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${v.fast ? '⚡ سريعة · ' : ''}#${v.id} · $${v.rate}/1000 · ${v.min}–${v.max}${v.refill ? ' · تعويض' : ''}${v.type !== 'Default' ? ' · ⚠️ ' + esc(v.type) : ''}</small></span><button class="btn btn-primary btn-sm" data-pick="${i}">اختار</button></div>`).join('');
           sb.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => {
             const v = r.found[b.dataset.pick];
             fSvc.classList.remove('hidden');
-            fSvc.providerServiceId.value = v.id; fSvc.name.value = v.name.slice(0, 60); fSvc.min.value = v.min; fSvc.max.value = Math.min(v.max, 100000); fSvc.rate.value = v.rate;
+            fSvc.providerServiceId.value = v.id; fSvc.panel.value = v.panel || 1; fSvc.name.value = v.name.slice(0, 60); fSvc.min.value = v.min; fSvc.max.value = Math.min(v.max, 100000); fSvc.rate.value = v.rate;
             form('svcRate').textContent = `كلفتك: $${v.rate} لكل 1000. حدد كم نقطة يدفع العضو لكل 1000.`;
             fSvc.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }));
@@ -799,7 +802,7 @@
       });
       const af = form('autoFill');
       if (af) af.onclick = () => busy(af, async () => {
-        const r = await api('admin/store/autofill');
+        const r = await api('admin/store/autofill', { panel: curPanel() });
         toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة وتسعّرت وصارت شغالة` : 'ماكو خدمات جديدة تنضاف');
         drawStore();
       });

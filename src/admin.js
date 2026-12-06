@@ -5,7 +5,7 @@ import { escapeHtml, normalizeChat, resolveChatAsAdmin, sendMessage, tg } from '
 import { handleStoreAdmin, panel } from './store.js';
 
 // Asks the panel to cancel an order too (not every service allows it; errors are ignored).
-const panelCancel = (env, orderId) => panel(env, 'cancel', { orders: String(orderId) });
+const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
 import { handleFundAdmin } from './fund.js';
 
 const payView = (p) => ({ chargeId: p.chargeId, stars: p.stars, points: p.points, refunded: !!p.refunded, at: new Date(p.createdAt).getTime() });
@@ -188,7 +188,7 @@ export async function handleAdmin(x, path, body, auth) {
       if (!o) throw new ApiError('الطلب غير موجود', 404);
       const left = round3(o.cost - (o.refunded || 0));
       if (left <= 0) throw new ApiError('نقاط هذا الطلب راجعة من قبل', 409);
-      if (o.providerOrderId) await panelCancel(env, o.providerOrderId).catch(() => {});
+      if (o.providerOrderId) await panelCancel(env, o.providerOrderId, o.panel).catch(() => {});
       await c.orders.updateOne({ _id: o._id }, { $set: { status: 'canceled', refunded: o.cost, refundedBy: me, updatedAt: t } });
       await addPoints(c, o.telegramId, left, `استرجاع من الإدارة: ${o.serviceName}`);
       await sendMessage(env, c, o.telegramId, `↩️ رجعتلك <b>${left}</b> نقطة عن طلب <b>${escapeHtml(o.serviceName)}</b>.`);
