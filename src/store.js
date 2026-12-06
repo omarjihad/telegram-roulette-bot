@@ -1,6 +1,6 @@
 // Rashq store ("الرشق"): members spend points on SMM services (members, views, reactions, boosts…).
 // Orders go to an SMM panel through the standard "API v2" (SMM8 by default; any v2 panel works).
-import { addPoints, baghdadDay, oid, round3 } from './db.js';
+import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3 } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
 
@@ -144,6 +144,7 @@ async function autofill({ env, c }) {
     const type = String(v.type || 'Default').toLowerCase();
     return /telegram|\btg\b|تيليجرام|تلگرام/.test(n) && (type === 'default' || type === '') && Number(v.rate) > 0;
   });
+  const mult = Number((await getSettings(c)).price_multiplier) || 600;
   const have = new Set((await c.services.find({ autoKey: { $ne: null } }).project({ autoKey: 1 }).toArray()).map((v) => v.autoKey));
   const t = new Date();
   const added = [];
@@ -155,8 +156,8 @@ async function autofill({ env, c }) {
     if (!best) continue;
     await c.services.insertOne({
       autoKey: g.key, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
-      name: g.name, category: g.cat, desc: '', pointsPer1000: 0, min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
-      providerRate: Number(best.rate), telegramOnly: true, active: false, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
+      name: g.name, category: g.cat, desc: '', pointsPer1000: nicePrice(Number(best.rate) * mult), min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
+      providerRate: Number(best.rate), telegramOnly: true, active: true, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
     });
     added.push(g.name);
   }
@@ -176,8 +177,8 @@ export async function handleStoreAdmin(x, path, body) {
       return autofill(x);
     case 'store/autoprice': {
       // points per 1000 = panel cost ($ per 1000) × multiplier, rounded to friendly numbers.
-      const mult = Number(body.multiplier) || 300;
-      const nice = (p) => (p < 10 ? Math.max(0.5, Math.round(p * 2) / 2) : p < 100 ? Math.round(p) : Math.round(p / 5) * 5);
+      const mult = Number(body.multiplier) || Number((await getSettings(c)).price_multiplier) || 600;
+      const nice = nicePrice;
       const list = await c.services.find({ providerRate: { $gt: 0 } }).toArray();
       for (const v of list) {
         await c.services.updateOne({ _id: v._id }, { $set: { pointsPer1000: nice(v.providerRate * mult), active: true, updatedAt: t } });

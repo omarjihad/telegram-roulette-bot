@@ -43,33 +43,59 @@ export async function ensureIndexes(c) {
 export const DEFAULT_SETTINGS = {
   maintenance: '0',
   referral_reward: '1',
-  daily_rewards: '0.5,1,2,3,4,5,7',
-  ad_reward: '0.2',
+  daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.8',
+  ad_reward: '0.05',
   ad_daily_limit: '10',
   adsgram_block_id: '',
   link_task_wait: '10',
   news_channel: '',
   store_enabled: '1',
-  store_daily_limit: '10',
+  store_daily_limit: '5',
   stars_enabled: '1',
   stars_rate: '1',            // points per star
-  stars_min: '10',
-  price_multiplier: '300',    // auto price: points per 1000 = panel cost in $ × this
+  stars_min: '1',
+  price_multiplier: '600',    // auto price: points per 1000 = panel cost in $ × this
 };
 
 // The recommended points system (one tap in admin). See README for the reasoning.
+// 1 point = 1 star (~$0.013 to the owner), and a point buys ~$0.0016 of panel services → ~8× margin.
 export const RECOMMENDED = {
-  daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.5',
+  daily_rewards: '0.1,0.1,0.2,0.2,0.3,0.3,0.8',
   ad_reward: '0.05',
   ad_daily_limit: '10',
   referral_reward: '1',
   link_task_wait: '15',
   store_daily_limit: '5',
   stars_rate: '1',
-  stars_min: '10',
-  price_multiplier: '300',
+  stars_min: '1',
+  price_multiplier: '600',
 };
 export const RECOMMENDED_TASK_REWARD = 0.25;
+const ECONOMY_VERSION = 2;
+
+/** Friendly price, always rounded UP so the margin never drops. */
+export function nicePrice(p) {
+  if (p < 10) return Math.max(0.5, Math.ceil(p * 2) / 2);
+  if (p < 100) return Math.ceil(p);
+  return Math.ceil(p / 5) * 5;
+}
+
+/** Applies the recommended points system: settings, task rewards and service prices. */
+export async function applyEconomy(c, { tasks = true } = {}) {
+  const $set = { ...RECOMMENDED, economy_v: ECONOMY_VERSION };
+  await c.settings.updateOne({ _id: 'main' }, { $set }, { upsert: true });
+  let taskCount = 0;
+  if (tasks) {
+    const r = await c.tasks.updateMany({ taskType: { $in: ['subscription', 'folder', 'link'] } }, { $set: { rewardPoints: RECOMMENDED_TASK_REWARD } });
+    taskCount = r.modifiedCount;
+  }
+  const mult = Number(RECOMMENDED.price_multiplier);
+  const services = await c.services.find({ providerRate: { $gt: 0 } }).toArray();
+  for (const v of services) {
+    await c.services.updateOne({ _id: v._id }, { $set: { pointsPer1000: nicePrice(v.providerRate * mult), active: true } });
+  }
+  return { tasks: taskCount, services: services.length };
+}
 
 /** Settings of the new bot; the first time they're seeded from the old bot's settings. */
 export async function getSettings(c) {
@@ -84,6 +110,11 @@ export async function getSettings(c) {
       ad_reward: String(old && old.adTaskReward != null ? old.adTaskReward : DEFAULT_SETTINGS.ad_reward),
     };
     await c.settings.updateOne({ _id: 'main' }, { $setOnInsert: doc }, { upsert: true });
+  }
+  // One time per version: switch everything to the recommended points system.
+  if (doc.economy_v !== ECONOMY_VERSION) {
+    await applyEconomy(c);
+    doc = await c.settings.findOne({ _id: 'main' });
   }
   const s = { ...DEFAULT_SETTINGS };
   for (const k of Object.keys(DEFAULT_SETTINGS)) if (doc[k] != null) s[k] = String(doc[k]);

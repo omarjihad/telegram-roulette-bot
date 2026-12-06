@@ -1,5 +1,5 @@
 // Admin API (owner + developers), used by the admin tab of the Mini App.
-import { RECOMMENDED, RECOMMENDED_TASK_REWARD, addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
+import { applyEconomy, addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
 import { ApiError, TASK_TYPES, taskView } from './api.js';
 import { normalizeChat, resolveChatAsAdmin, tg } from './tg.js';
 import { handleStoreAdmin } from './store.js';
@@ -159,13 +159,8 @@ export async function handleAdmin(x, path, body, auth) {
 
     case 'economy/apply': {
       if (role !== 'owner') throw new ApiError('المالك بس يكدر يغيّر نظام النقاط', 403);
-      await setSettings(c, RECOMMENDED);
-      let tasks = 0;
-      if (body.tasks) {
-        const r = await c.tasks.updateMany({ taskType: { $in: TASK_TYPES } }, { $set: { rewardPoints: RECOMMENDED_TASK_REWARD, updatedAt: t } });
-        tasks = r.modifiedCount;
-      }
-      return { ok: true, tasks, settings: await getSettings(c) };
+      const r = await applyEconomy(c, { tasks: !!body.tasks });
+      return { ok: true, ...r, settings: await getSettings(c) };
     }
 
     // ---------- admins (owner only)

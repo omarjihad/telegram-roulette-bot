@@ -331,22 +331,34 @@
   // ---------- Telegram Stars top-up
   let openStarsNext = false;
   function starsSheet(st) {
-    const presets = [25, 50, 100, 250, 500, 1000].filter((n) => n >= st.min);
+    const quick = [10, 50, 100, 500, 1000].filter((n) => n >= st.min);
     const wrap = document.createElement('div');
     wrap.className = 'sheet-wrap';
     wrap.innerHTML = `<div class="sheet">
       <div class="sheet-head"><strong>⭐ اشحن نقاط بالنجوم</strong><button class="x" data-x>✕</button></div>
-      <p class="muted" style="margin:0">كل نجمة = ${fmt(st.rate)} نقطة. النقاط تنضاف لرصيدك فوراً بعد الدفع.</p>
-      <div class="stars-grid">${presets.map((n) => `<button class="star-pack" data-n="${n}"><b>⭐ ${fmt(n)}</b><small>${fmt(n * st.rate)} نقطة</small></button>`).join('')}</div>
-      <label class="field">أو اكتب عدد النجوم (${fmt(st.min)} أو أكثر)<input id="sN" type="number" inputmode="numeric" min="${st.min}" placeholder="مثلاً 150"></label>
-      <button class="btn btn-primary" id="sGo">ادفع</button>
+      <p class="muted" style="margin:0">اكتب شكد نجمة تريد تشحن. كل نجمة = ${fmt(st.rate)} نقطة، وتنضاف فوراً.</p>
+      <label class="field">عدد النجوم<input id="sN" type="number" inputmode="numeric" min="${st.min}" max="10000" value="${quick.includes(100) ? 100 : st.min}" style="font-size:22px;font-weight:900;text-align:center"></label>
+      <div class="chips">${quick.map((n) => `<button class="chip-btn" data-n="${n}">⭐ ${fmt(n)}</button>`).join('')}</div>
+      <div class="card balance-bar"><span>راح توصلك</span><b id="sP"></b></div>
+      <button class="btn btn-primary" id="sGo">⭐ ادفع</button>
     </div>`;
     document.body.appendChild(wrap);
     const close = () => wrap.remove();
     wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
-    const pay = async (n, btn) => {
-      if (!(n >= st.min)) return toast(`أقل شي ${fmt(st.min)} نجمة`, true);
-      btn.disabled = true;
+    const inp = wrap.querySelector('#sN'), go = wrap.querySelector('#sGo');
+    const upd = () => {
+      const n = Math.floor(Number(inp.value) || 0);
+      const ok = n >= st.min && n <= 10000;
+      wrap.querySelector('#sP').textContent = ok ? `${fmt(Math.round(n * st.rate * 1000) / 1000)} نقطة` : `من ${fmt(st.min)} لحد 10,000 نجمة`;
+      go.textContent = ok ? `⭐ ادفع ${fmt(n)} نجمة` : '⭐ ادفع';
+      go.disabled = !ok;
+    };
+    inp.oninput = upd;
+    wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { haptic(); inp.value = b.dataset.n; upd(); }));
+    upd();
+    go.onclick = async () => {
+      const n = Math.floor(Number(inp.value));
+      go.disabled = true;
       try {
         const r = await api('stars/invoice', { stars: n });
         const before = me.user.points;
@@ -357,13 +369,11 @@
             for (let i = 0; i < 4; i++) { await new Promise((s) => setTimeout(s, 1500)); await refreshMe(); if (me.user.points > before) break; }
             if (tab === 'store') pageStore();
           } else if (status === 'failed') toast('فشل الدفع، جرّب مرة ثانية', true);
-          btn.disabled = false;
+          go.disabled = false;
         };
-        if (TG && TG.openInvoice) TG.openInvoice(r.link, done); else { openLink(r.link); btn.disabled = false; }
-      } catch (e) { toast(e.message, true); btn.disabled = false; }
+        if (TG && TG.openInvoice) TG.openInvoice(r.link, done); else { openLink(r.link); go.disabled = false; }
+      } catch (e) { toast(e.message, true); go.disabled = false; }
     };
-    wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { haptic(); pay(Number(b.dataset.n), b); }));
-    wrap.querySelector('#sGo').onclick = (e) => pay(Math.floor(Number(wrap.querySelector('#sN').value)), e.target);
   }
 
   // ---------- funding (coming later)
@@ -484,9 +494,10 @@
       </div>
       ${owner ? `<details class="card"><summary>⚖️ نظام النقاط المقترح</summary><div class="inner">
         <p class="muted" style="line-height:1.9">نظام يخلي رصيد اللوحة يطول ويربحك:<br>
-        • الدخول اليومي: 0.1 → 0.5 (1.7 نقطة بالأسبوع)<br>• الإعلان: 0.05 نقطة، 10 باليوم<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
-        • الرشق: 5 طلبات باليوم، والأسعار = كلفة اللوحة × 300<br>• النجمة = نقطة (تربحك تقريباً 4 أضعاف كلفة الرشق)</p>
-        <label class="row"><span>غيّر نقاط كل المهام الحالية إلى 0.25</span><input type="checkbox" id="ecoTasks" checked></label>
+        • الدخول اليومي: 0.1 → 0.8 (2 نقطة بالأسبوع)<br>• الإعلان: 0.05 نقطة، 10 باليوم<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
+        • الرشق: 5 طلبات باليوم، والأسعار = كلفة اللوحة × 600<br>• النجمة = نقطة (تربحك تقريباً 8 أضعاف كلفة الرشق)<br>
+        <b>انطبق تلقائياً أول مرة اشتغل التحديث.</b> الزر يرجعه إذا غيّرت شي.</p>
+        <label class="row"><span>رجّع نقاط كل المهام إلى 0.25 وسعّر الخدمات من جديد</span><input type="checkbox" id="ecoTasks" checked></label>
         <button class="btn btn-primary" id="ecoApply">⚖️ طبّق النظام المقترح</button>
       </div></details>` : ''}
 
@@ -576,7 +587,7 @@
       box.innerHTML = `
         ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : `<div class="card balance-bar"><span>رصيد اللوحة</span><b>${esc(pn.balance)} ${esc(pn.currency)}</b></div>`}
         <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب خدمات تيليجرام تلقائياً</button>
-        <p class="muted" style="margin:0">يختار أرخص خدمة من كل نوع (أعضاء، مشاهدات، تفاعلات، تعزيزات…). إنت بس حط السعر بالنقاط وتشتغل.</p>
+        <p class="muted" style="margin:0">يختار أرخص خدمة من كل نوع ويسعّرها تلقائياً (كلفة × ${esc(s.price_multiplier)}) وتشتغل فوراً. تكدر تغيّر أي سعر بإيدك.</p>
         <button class="btn btn-secondary" id="autoPrice">💰 سعّر كل الخدمات تلقائياً (كلفة × ${esc(s.price_multiplier)})</button>
         <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
           <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
@@ -628,14 +639,14 @@
       const af = form('autoFill');
       if (af) af.onclick = () => busy(af, async () => {
         const r = await api('admin/store/autofill');
-        toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة، حط أسعارها` : 'ماكو خدمات جديدة تنضاف');
+        toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة وتسعّرت وصارت شغالة` : 'ماكو خدمات جديدة تنضاف');
         drawStore();
       });
     };
     form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
     const eco = form('ecoApply');
     if (eco) eco.onclick = () => {
-      const run = () => busy(eco, async () => { const r = await api('admin/economy/apply', { tasks: form('ecoTasks').checked }); toast(`✅ تطبّق النظام${r.tasks ? ` وتعدّلت ${r.tasks} مهمة` : ''}`); pageAdmin(); });
+      const run = () => busy(eco, async () => { const r = await api('admin/economy/apply', { tasks: form('ecoTasks').checked }); toast(`✅ تطبّق النظام · ${r.tasks} مهمة · ${r.services} خدمة`); pageAdmin(); });
       if (TG && TG.showConfirm) TG.showConfirm('تطبّق النظام المقترح؟ راح تتغير الإعدادات.', (ok) => ok && run()); else run();
     };
     const fTask = form('fTask');
