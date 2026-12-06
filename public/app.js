@@ -563,6 +563,8 @@
 
       <details class="card" id="dStore"><summary>⚡ خدمات الرشق</summary><div class="inner" id="storeBox"><p class="muted">تحميل…</p></div></details>
 
+      <details class="card" id="dStars"><summary>⭐ مدفوعات النجوم</summary><div class="inner" id="starsBox"><p class="muted">تحميل…</p></div></details>
+
       <details class="card" id="dFund"><summary>📈 التمويلات</summary><div class="inner" id="fundBox"><p class="muted">تحميل…</p></div></details>
 
       <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
@@ -658,7 +660,11 @@
         ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
           <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
-        ${od.orders.map((o) => `<div class="row"><span><bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.error ? ' · ' + esc(o.error) : ''}</small></span><span>${stOrder[o.status] || o.status}</span></div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
+        ${od.orders.map((o) => `<div class="row"><span>${stOrder[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}${o.error ? ' · ' + esc(o.error) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref2="${o.id}">↩️ رجّع</button>` : ''}</div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
+      box.querySelectorAll('[data-oref2]').forEach((b) => (b.onclick = () => {
+        const run = () => busy(b, async () => { const r = await api('admin/orders/refund', { id: b.dataset.oref2 }); toast(`↩️ رجعت ${fmt(r.refund)} نقطة`); drawStore(); });
+        if (TG && TG.showConfirm) TG.showConfirm('تلغي الطلب وترجع نقاطه؟', (ok) => ok && run()); else run();
+      }));
       const fSvc = form('fSvc');
       form('fSearch').onsubmit = (e) => {
         e.preventDefault();
@@ -693,6 +699,17 @@
       });
     };
     form('dStore').addEventListener('toggle', (e) => { if (e.target.open) drawStore().catch((err) => { form('storeBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
+    const drawStars = async () => {
+      const box = form('starsBox');
+      const r = await api('admin/stars/list');
+      box.innerHTML = `<div class="card balance-bar"><span>مجموع النجوم (بدون المرجّعة)</span><b>⭐ ${fmt(r.total)}</b></div>` +
+        (r.payments.map((p) => `<div class="row"><span><bdi>${esc(p.user)}</bdi> · ⭐ ${fmt(p.stars)}<small>${p.userId} · ${ago(p.at)}</small></span>${p.refunded ? '<span class="badge revoked">مرجّعة</span>' : `<button class="btn btn-danger btn-sm" data-sref="${esc(p.chargeId)}">↩️ إرجاع</button>`}</div>`).join('') || '<p class="muted">ماكو مدفوعات بعد.</p>');
+      box.querySelectorAll('[data-sref]').forEach((b) => (b.onclick = () => {
+        const run = () => busy(b, async () => { await api('admin/stars/refund', { chargeId: b.dataset.sref }); toast('↩️ رجعت النجوم وانسحبت النقاط'); drawStars(); });
+        if (TG && TG.showConfirm) TG.showConfirm('ترجع النجوم لصاحبها وتنسحب نقاطها؟', (ok) => ok && run()); else run();
+      }));
+    };
+    form('dStars').addEventListener('toggle', (e) => { if (e.target.open) drawStars().catch((err) => { form('starsBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
     form('dFund').addEventListener('toggle', async (e) => {
       if (!e.target.open) return;
       const box = form('fundBox');
@@ -720,14 +737,47 @@
     form('fForced').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/forced/add', vals(e.target)); toast('✅ انضافت'); pageAdmin(); }); };
     $page.querySelectorAll('[data-fdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/forced/delete', { chatId: b.dataset.fdel }); pageAdmin(); })));
 
+    const ORD = { pending: '⏳', processing: '⏳', completed: '✅', partial: '⚠️', canceled: '❌', failed: '❌' };
     const showUser = (u, q) => {
-      form('userBox').innerHTML = `<div class="card" style="padding:12px">
-        <div class="row"><span><bdi>${esc(u.name)}</bdi><small>ID ${u.id} · ${u.refs} دعوة${u.blocked ? ' · حاظر البوت' : ''}</small></span><b style="color:var(--accent-glow)">${fmt(u.points)}</b></div>
-        <form id="fPts" class="two" style="margin-top:8px"><label class="field">نقاط (+ أو -)<input name="amount" type="number" step="0.001"></label><label class="field">السبب<input name="reason"></label>
-          <button class="btn btn-primary" style="grid-column:1/-1">💰 تعديل الرصيد</button></form>
-        <button class="btn ${u.banned ? 'btn-secondary' : 'btn-danger'}" id="banBtn" style="margin-top:8px">${u.banned ? '✅ فك الحظر' : '🚫 حظر'}</button></div>`;
-      form('fPts').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/users/points', { q, ...vals(e.target) }); toast('✅ تم'); const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
-      form('banBtn').onclick = (e) => busy(e.target, async () => { await api('admin/users/ban', { q, ban: !u.banned }); const r = await api('admin/users/find', { q }); showUser(r.user, q); });
+      const reload = async () => { const r = await api('admin/users/find', { q }); showUser(r.user, q); };
+      form('userBox').innerHTML = `<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:10px">
+        <div class="row"><span><bdi>${esc(u.name)}</bdi><small>ID ${u.id}${u.blocked ? ' · حاظر البوت' : ''}${u.banned ? ' · 🚫 محظور' : ''}<br>${u.refs} دعوة · ${u.tasks} مهمة · ${u.campaigns} تمويل${u.lastSeen ? ' · آخر دخول ' + ago(u.lastSeen) : ''}</small></span><b style="color:var(--accent-glow);font-size:20px">${fmt(u.points)}</b></div>
+
+        <form id="fPts" class="inner" style="padding:0">
+          <div class="two"><label class="field">عدد النقاط<input name="amount" type="number" step="0.001" min="0" inputmode="decimal"></label><label class="field">السبب (اختياري)<input name="reason"></label></div>
+          <label class="row" style="padding:2px 0"><span>بلّغه برسالة</span><input type="checkbox" name="notify" checked></label>
+          <div class="two"><button class="btn btn-primary" data-sign="1">➕ إضافة</button><button class="btn btn-danger" data-sign="-1">➖ خصم</button></div>
+        </form>
+
+        <form id="fMsg" class="inner" style="padding:0"><label class="field">رسالة له من البوت<textarea name="text" style="min-height:60px"></textarea></label><button class="btn btn-secondary">📩 إرسال</button></form>
+
+        <h3 style="margin:4px 0 0">⭐ مدفوعاته</h3>
+        ${u.payments.length ? u.payments.map((p) => `<div class="row"><span>⭐ ${fmt(p.stars)} → ${fmt(p.points)} نقطة<small>${ago(p.at)}</small></span>${p.refunded ? '<span class="badge revoked">مرجّعة</span>' : `<button class="btn btn-danger btn-sm" data-refund="${esc(p.chargeId)}">↩️ إرجاع</button>`}</div>`).join('') : '<p class="muted" style="margin:0">ما دفع نجوم.</p>'}
+
+        <h3 style="margin:4px 0 0">⚡ طلبات الرشق</h3>
+        ${u.orders.length ? u.orders.map((o) => `<div class="row"><span>${ORD[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref="${o.id}">↩️ رجّع نقاطه</button>` : ''}</div>`).join('') : '<p class="muted" style="margin:0">ماكو طلبات.</p>'}
+
+        <h3 style="margin:4px 0 0">📜 آخر حركاته</h3>
+        ${u.ledger.length ? u.ledger.map((l) => `<div class="row"><span>${esc(l.reason)}<small>${ago(l.at)}</small></span><span class="${l.amount >= 0 ? 'plus' : 'minus'}">${l.amount >= 0 ? '+' : ''}${fmt(l.amount)}</span></div>`).join('') : '<p class="muted" style="margin:0">ماكو حركات.</p>'}
+
+        <button class="btn ${u.banned ? 'btn-secondary' : 'btn-danger'}" id="banBtn">${u.banned ? '✅ فك الحظر' : '🚫 حظر'}</button></div>`;
+      const fp = form('fPts');
+      fp.querySelectorAll('[data-sign]').forEach((b) => (b.onclick = (e) => {
+        e.preventDefault();
+        const n = Math.abs(Number(fp.amount.value));
+        if (!n) return toast('اكتب عدد النقاط', true);
+        busy(b, async () => { await api('admin/users/points', { q, amount: n * Number(b.dataset.sign), reason: fp.reason.value, notify: fp.notify.checked }); toast(b.dataset.sign === '1' ? `✅ انضافت ${fmt(n)}` : `✅ انخصمت ${fmt(n)}`); await reload(); });
+      }));
+      form('fMsg').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/users/message', { q, text: e.target.text.value }); toast('📩 وصلت'); e.target.text.value = ''; }); };
+      form('userBox').querySelectorAll('[data-refund]').forEach((b) => (b.onclick = () => {
+        const run = () => busy(b, async () => { await api('admin/stars/refund', { chargeId: b.dataset.refund }); toast('↩️ رجعت نجومه وانسحبت نقاطه'); await reload(); });
+        if (TG && TG.showConfirm) TG.showConfirm('ترجعله نجومه وتنسحب النقاط من رصيده؟', (ok) => ok && run()); else run();
+      }));
+      form('userBox').querySelectorAll('[data-oref]').forEach((b) => (b.onclick = () => {
+        const run = () => busy(b, async () => { const r = await api('admin/orders/refund', { id: b.dataset.oref }); toast(`↩️ رجعت ${fmt(r.refund)} نقطة`); await reload(); });
+        if (TG && TG.showConfirm) TG.showConfirm('تلغي الطلب وترجعله نقاطه؟', (ok) => ok && run()); else run();
+      }));
+      form('banBtn').onclick = (e) => busy(e.target, async () => { await api('admin/users/ban', { q, ban: !u.banned }); await reload(); });
     };
     form('fFind').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value; busy(e.submitter, async () => { const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
 

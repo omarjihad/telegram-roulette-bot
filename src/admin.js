@@ -1,9 +1,15 @@
 // Admin API (owner + developers), used by the admin tab of the Mini App.
 import { applyEconomy, addPoints, displayName, escRe, getSettings, isAdmin, oid, round3, setSettings } from './db.js';
 import { ApiError, TASK_TYPES, taskView } from './api.js';
-import { normalizeChat, resolveChatAsAdmin, tg } from './tg.js';
-import { handleStoreAdmin } from './store.js';
+import { escapeHtml, normalizeChat, resolveChatAsAdmin, sendMessage, tg } from './tg.js';
+import { handleStoreAdmin, panel } from './store.js';
+
+// Asks the panel to cancel an order too (not every service allows it; errors are ignored).
+const panelCancel = (env, orderId) => panel(env, 'cancel', { orders: String(orderId) });
 import { handleFundAdmin } from './fund.js';
+
+const payView = (p) => ({ chargeId: p.chargeId, stars: p.stars, points: p.points, refunded: !!p.refunded, at: new Date(p.createdAt).getTime() });
+const adminOrderView = (o) => ({ id: String(o._id), service: o.serviceName, quantity: o.quantity, cost: o.cost, refunded: o.refunded || 0, status: o.status, link: o.link, at: new Date(o.createdAt).getTime() });
 
 const num = (v, name) => {
   const n = Number(v);
@@ -129,14 +135,74 @@ export async function handleAdmin(x, path, body, auth) {
     // ---------- users
     case 'users/find': {
       const u = await findUser(c, body.q);
-      const refs = await c.referrals.countDocuments({ referrerTelegramId: u.telegramId, status: 'qualified' });
-      return { user: { id: u.telegramId, name: displayName(u), points: round3(u.spinPoints), banned: !!u.isBanned, banReason: u.banReason || null, refs, blocked: !!u.botBlocked } };
+      const id = u.telegramId;
+      const [refs, payments, orders, ledger, campaigns, tasks] = await Promise.all([
+        c.referrals.countDocuments({ referrerTelegramId: id, status: 'qualified' }),
+        c.payments.find({ telegramId: id }).sort({ createdAt: -1 }).limit(10).toArray(),
+        c.orders.find({ telegramId: id }).sort({ createdAt: -1 }).limit(10).toArray(),
+        c.ledger.find({ telegramId: id }).sort({ createdAt: -1 }).limit(15).toArray(),
+        c.campaigns.countDocuments({ ownerId: id }),
+        c.usertasks.countDocuments({ telegramId: id, isRevoked: { $ne: true } }),
+      ]);
+      return {
+        user: {
+          id, name: displayName(u), points: round3(u.spinPoints), banned: !!u.isBanned, banReason: u.banReason || null, refs, blocked: !!u.botBlocked,
+          campaigns, tasks, createdAt: u.createdAt ? new Date(u.createdAt).getTime() : null, lastSeen: u.lastSeenAt ? new Date(u.lastSeenAt).getTime() : null,
+          payments: payments.map(payView), orders: orders.map(adminOrderView), ledger: ledger.map((l) => ({ amount: l.amount, reason: l.reason, at: new Date(l.createdAt).getTime() })),
+        },
+      };
+    }
+    case 'users/message': {
+      const u = await findUser(c, body.q);
+      const text = String(body.text || '').trim();
+      if (!text) throw new ApiError('اكتب الرسالة', 422);
+      const r = await sendMessage(env, c, u.telegramId, `📩 <b>رسالة من الإدارة</b>\n\n${escapeHtml(text)}`);
+      if (!r.ok) throw new ApiError(r.error_code === 403 ? 'المستخدم حاظر البوت' : 'ما وصلت: ' + (r.description || ''), 422);
+      return { ok: true };
+    }
+
+    // ---------- Telegram Stars payments
+    case 'stars/list': {
+      const list = await c.payments.find({}).sort({ createdAt: -1 }).limit(40).toArray();
+      const people = await c.users.find({ telegramId: { $in: list.map((p) => p.telegramId) } }).project({ telegramId: 1, username: 1, firstName: 1 }).toArray();
+      const byId = new Map(people.map((p) => [p.telegramId, p]));
+      const total = await c.payments.aggregate([{ $match: { refunded: { $ne: true } } }, { $group: { _id: null, stars: { $sum: '$stars' } } }]).toArray();
+      return { total: total[0] ? total[0].stars : 0, payments: list.map((p) => ({ ...payView(p), user: displayName(byId.get(p.telegramId)), userId: p.telegramId })) };
+    }
+    case 'stars/refund': {
+      // Gives the stars back through Telegram and takes the points back (the balance may go below zero).
+      const p = await c.payments.findOne({ chargeId: String(body.chargeId) });
+      if (!p) throw new ApiError('الدفعة غير موجودة', 404);
+      if (p.refunded) throw new ApiError('هاي الدفعة مرجّعة من قبل', 409);
+      const r = await tg(env, 'refundStarPayment', { user_id: p.telegramId, telegram_payment_charge_id: p.chargeId });
+      if (!r.ok) throw new ApiError('تيليجرام رفض الإرجاع: ' + (r.description || ''), 422);
+      await c.payments.updateOne({ _id: p._id }, { $set: { refunded: true, refundedAt: t, refundedBy: me } });
+      await addPoints(c, p.telegramId, -p.points, `إرجاع ${p.stars} ⭐ (انسحبت النقاط)`);
+      await sendMessage(env, c, p.telegramId, `↩️ رجعتلك <b>${p.stars}</b> ⭐ وانسحبت <b>${p.points}</b> نقطة من رصيدك.`);
+      return { ok: true };
+    }
+
+    // ---------- rashq orders: give the points back by hand
+    case 'orders/refund': {
+      const o = await c.orders.findOne({ _id: oid(body.id) });
+      if (!o) throw new ApiError('الطلب غير موجود', 404);
+      const left = round3(o.cost - (o.refunded || 0));
+      if (left <= 0) throw new ApiError('نقاط هذا الطلب راجعة من قبل', 409);
+      if (o.providerOrderId) await panelCancel(env, o.providerOrderId).catch(() => {});
+      await c.orders.updateOne({ _id: o._id }, { $set: { status: 'canceled', refunded: o.cost, refundedBy: me, updatedAt: t } });
+      await addPoints(c, o.telegramId, left, `استرجاع من الإدارة: ${o.serviceName}`);
+      await sendMessage(env, c, o.telegramId, `↩️ رجعتلك <b>${left}</b> نقطة عن طلب <b>${escapeHtml(o.serviceName)}</b>.`);
+      return { ok: true, refund: left };
     }
     case 'users/points': {
       const u = await findUser(c, body.q);
       const amount = round3(num(body.amount, 'المبلغ'));
       if (!amount) throw new ApiError('المبلغ لازم ما يكون صفر', 422);
-      await addPoints(c, u.telegramId, amount, String(body.reason || '').trim() || (amount > 0 ? 'إضافة من الإدارة' : 'خصم من الإدارة'), { floorZero: true });
+      const reason = String(body.reason || '').trim() || (amount > 0 ? 'إضافة من الإدارة' : 'خصم من الإدارة');
+      await addPoints(c, u.telegramId, amount, reason, { floorZero: true });
+      if (body.notify) {
+        await sendMessage(env, c, u.telegramId, amount > 0 ? `🎁 انضافت لك <b>${amount}</b> نقطة من الإدارة.\n${escapeHtml(reason)}` : `➖ انخصمت منك <b>${-amount}</b> نقطة من الإدارة.\n${escapeHtml(reason)}`);
+      }
       const fresh = await c.users.findOne({ _id: u._id });
       return { ok: true, points: round3(fresh.spinPoints) };
     }
