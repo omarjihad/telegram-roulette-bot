@@ -372,3 +372,11 @@ input.mini { width: 70px; padding: 6px; border-radius: 8px; border: 1px solid #4
 @media (prefers-reduced-motion: reduce) { .win, .win-coin, .page-enter, .hero-art { animation: none !important; } }
 .lb-row bdi { text-align: right; }
 .app-shell { padding-bottom: 104px; }
+
+/* leaderboard pictures + tap to open a profile */
+.lb-av { position: relative; overflow: hidden; }
+.lb-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lb-who { display: contents; color: inherit; font: inherit; cursor: pointer; }
+.pod .lb-who { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 100%; padding: 0; border: none; background: none; }
+.lb-row .lb-who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: none; background: none; text-align: start; }
+.lb-who:active { opacity: .7; }

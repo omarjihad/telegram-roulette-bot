@@ -116,27 +116,52 @@ export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
-/**
- * GET /photo/<chatId>: a channel's picture, fetched through the bot so the token never reaches the browser.
- * Only channel / supergroup ids (-100…) are served, and each picture is cached for 6 hours.
- */
-export async function chatPhoto(env, request, ctx) {
-  const id = decodeURIComponent(new URL(request.url).pathname.slice('/photo/'.length));
-  if (!/^-100\d{5,}$/.test(id)) return new Response('not found', { status: 404 });
+const noPhoto = () => new Response('no photo', { status: 404, headers: { 'cache-control': 'public, max-age=3600' } });
+
+/** Downloads a Telegram file through the bot (the token never reaches the browser) and caches it 6 hours. */
+async function servePhoto(env, ctx, cacheUrl, findFileId) {
   const cache = caches.default;
-  const key = new Request(new URL('/photo/' + id, request.url).toString());
+  const key = new Request(cacheUrl);
   const hit = await cache.match(key);
   if (hit) return hit;
-  const none = () => new Response('no photo', { status: 404, headers: { 'cache-control': 'public, max-age=3600' } });
-  const chat = await tg(env, 'getChat', { chat_id: id });
-  const fileId = chat.ok && chat.result.photo && (chat.result.photo.big_file_id || chat.result.photo.small_file_id);
-  if (!fileId) return none();
+  const fileId = await findFileId();
+  if (!fileId) return noPhoto();
   const file = await tg(env, 'getFile', { file_id: fileId });
-  if (!file.ok || !file.result.file_path) return none();
+  if (!file.ok || !file.result.file_path) return noPhoto();
   const base = env.TG_API_BASE || 'https://api.telegram.org';
   const img = await fetch(`${base}/file/bot${env.BOT_TOKEN}/${file.result.file_path}`).catch(() => null);
-  if (!img || !img.ok) return none();
+  if (!img || !img.ok) return noPhoto();
   const res = new Response(img.body, { headers: { 'content-type': img.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=21600' } });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
+}
+
+/** GET /photo/<chatId>: a channel's picture. Only channel / supergroup ids (-100…) are served. */
+export async function chatPhoto(env, request, ctx) {
+  const id = decodeURIComponent(new URL(request.url).pathname.slice('/photo/'.length));
+  if (!/^-100\d{5,}$/.test(id)) return new Response('not found', { status: 404 });
+  return servePhoto(env, ctx, new URL('/photo/' + id, request.url).toString(), async () => {
+    const chat = await tg(env, 'getChat', { chat_id: id });
+    return chat.ok && chat.result.photo && (chat.result.photo.small_file_id || chat.result.photo.big_file_id);
+  });
+}
+
+/** A short signature so /uphoto only serves members the server chose to show (the leaderboard). */
+export async function userPhotoSig(env, id) {
+  const d = await crypto.subtle.digest('SHA-256', enc.encode(`up:${env.BOT_TOKEN}:${id}`));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+export const userPhotoUrl = async (env, id) => `/uphoto/${id}?s=${await userPhotoSig(env, id)}`;
+
+/** GET /uphoto/<userId>?s=…: a member's profile picture (what Telegram lets the bot see). */
+export async function userPhoto(env, request, ctx) {
+  const url = new URL(request.url);
+  const id = url.pathname.slice('/uphoto/'.length);
+  if (!/^\d{1,15}$/.test(id) || url.searchParams.get('s') !== (await userPhotoSig(env, id))) return new Response('not found', { status: 404 });
+  return servePhoto(env, ctx, new URL('/uphoto/' + id, request.url).toString(), async () => {
+    const r = await tg(env, 'getUserProfilePhotos', { user_id: Number(id), limit: 1 });
+    const sizes = r.ok && r.result.photos && r.result.photos[0];
+    if (!sizes || !sizes.length) return null;
+    return (sizes.find((p) => p.width >= 160) || sizes[sizes.length - 1]).file_id;
+  });
 }

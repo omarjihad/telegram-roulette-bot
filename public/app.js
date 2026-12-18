@@ -700,9 +700,11 @@
     if (tab !== 'top') return;
     const B = r.boards.find((b) => b.key === r.board) || r.boards[0];
     const unit = (n) => `${fmt(n)} ${B.unit}`;
-    const av = (p, cls = '') => `<span class="lb-av ${cls}">${esc(String(p.first).charAt(0).toUpperCase())}</span>`;
+    // Picture (or first letter if there's none); tapping a member opens their Telegram profile.
+    const av = (p, cls = '') => `<span class="lb-av ${cls}">${esc(String(p.first).charAt(0).toUpperCase())}${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : ''}</span>`;
+    const who = (p, inner) => p.id ? `<button class="lb-who" data-u="${p.id}">${inner}</button>` : inner;
     const [p1, p2, p3] = r.top;
-    const podium = (p, place) => p ? `<div class="pod pod${place}">${place === 1 ? '<span class="crown">👑</span>' : ''}${av(p)}<b><bdi>${esc(p.first)}</bdi></b><small>${unit(p.n)}</small>
+    const podium = (p, place) => p ? `<div class="pod pod${place}">${place === 1 ? '<span class="crown">👑</span>' : ''}${who(p, `${av(p)}<b><bdi>${esc(p.first)}</bdi></b>`)}<small>${unit(p.n)}</small>
       <div class="pod-step">${place}${r.prizes[place - 1] > 0 ? `<em dir="ltr">+${fmt(r.prizes[place - 1])}</em>` : ''}</div></div>` : `<div class="pod pod${place} empty-pod"><span class="lb-av">؟</span><b>—</b><small>مكانك فاضي</small><div class="pod-step">${place}</div></div>`;
     const prizes = r.prizes.map((p, i) => (p > 0 ? `${['🥇', '🥈', '🥉'][i] || `${i + 1}.`} ${fmt(p)}` : '')).filter(Boolean);
     render(`<h1 class="page-title">🏆 المتصدرين</h1>
@@ -710,11 +712,19 @@
       <div class="seg">${r.boards.map((b) => `<button class="${b.key === r.board ? 'on' : ''}" data-b="${b.key}">${b.icon} ${esc(b.title)}</button>`).join('')}</div>
       <div class="podium">${podium(p2, 2)}${podium(p1, 1)}${podium(p3, 3)}</div>
       ${prizes.length ? `<div class="card prize-card"><span class="promo-ic">🎁</span><span><b>الجوائز بالنقاط: ${prizes.join(' · ')}</b><small>تنضاف تلقائياً نهاية الأسبوع</small></span></div>` : ''}
-      ${r.top.length > 3 ? `<div class="card lb-list">${r.top.slice(3).map((p) => `<div class="lb-row ${p.me ? 'me' : ''}"><span class="lb-rank">${p.rank}</span>${av(p)}<bdi>${esc(p.name)}</bdi><b>${unit(p.n)}</b></div>`).join('')}</div>` : ''}
+      ${r.top.length > 3 ? `<div class="card lb-list">${r.top.slice(3).map((p) => `<div class="lb-row ${p.me ? 'me' : ''}"><span class="lb-rank">${p.rank}</span>${who(p, `${av(p)}<bdi>${esc(p.name)}</bdi>`)}<b>${unit(p.n)}</b></div>`).join('')}</div>` : ''}
       ${!r.top.length ? '<div class="empty"><b>🏁</b>بعد محد بدأ هالأسبوع، كون الأول!</div>' : ''}
-      <div class="card lb-row me mine"><span class="lb-rank">${r.me.rank || '—'}</span>${av({ first: me.user.firstName || me.user.name })}<span>انت</span><b>${unit(r.me.n)}</b></div>
+      <div class="card lb-row me mine"><span class="lb-rank">${r.me.rank || '—'}</span>${av({ first: me.user.firstName || me.user.name, photo: r.myPhoto })}<span>انت</span><b>${unit(r.me.n)}</b></div>
       ${r.lastWinners && r.lastWinners.length ? `<div class="card"><div class="card-head"><b>🏅 فائزين الأسبوع الماضي</b></div>${r.lastWinners.map((w) => `<div class="row"><span><span class="rank">${w.rank}</span><bdi>${esc(w.name)}</bdi></span><b class="gold">+${fmt(w.prize)}</b></div>`).join('')}</div>` : ''}`);
     $page.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => { haptic(); topBoard = b.dataset.b; pageTop(); }));
+    $page.querySelectorAll('.lb-av img').forEach((img) => img.addEventListener('error', () => img.remove()));
+    const people = Object.fromEntries(r.top.map((p) => [p.id, p]));
+    $page.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => {
+      const p = people[b.dataset.u];
+      haptic();
+      if (p && p.username) openLink('https://t.me/' + p.username);
+      else toast('هذا العضو ما عنده يوزر، فتيليجرام ما يسمح نفتح حسابه', true);
+    }));
     const left = document.getElementById('lbLeft');
     timers.push(setInterval(() => { left.textContent = timeLeftLong(r.endsAt - Date.now()); }, 30000));
   }

@@ -169,7 +169,7 @@ async function top(ctx, board) {
   const r = await ctx.api('top', { board });
   const B = r.boards.find((b) => b.key === r.board) || r.boards[0];
   const medal = ['🥇', '🥈', '🥉'];
-  const lines = r.top.map((p) => `${medal[p.rank - 1] || p.rank + '.'} ${escapeHtml(p.name)} — <b>${fmt(p.n)}</b> ${B.unit}${r.prizes[p.rank - 1] > 0 ? ` (🎁 ${fmt(r.prizes[p.rank - 1])})` : ''}${p.me ? ' ← انت' : ''}`).join('\n') || 'بعد محد بدأ هالأسبوع، كون الأول! 🏁';
+  const lines = r.top.map((p) => `${medal[p.rank - 1] || p.rank + '.'} <a href="${p.username ? `https://t.me/${p.username}` : `tg://user?id=${p.id}`}">${escapeHtml(p.name)}</a> — <b>${fmt(p.n)}</b> ${B.unit}${r.prizes[p.rank - 1] > 0 ? ` (🎁 ${fmt(r.prizes[p.rank - 1])})` : ''}${p.me ? ' ← انت' : ''}`).join('\n') || 'بعد محد بدأ هالأسبوع، كون الأول! 🏁';
   const left = Math.max(0, r.endsAt - Date.now()), d = Math.floor(left / 864e5), h = Math.floor((left % 864e5) / 36e5);
   const prizes = r.prizes.map((p, i) => (p > 0 ? `${medal[i] || i + 1 + '.'} ${fmt(p)}` : '')).filter(Boolean).join(' · ');
   const rows = [r.boards.map((b) => btn(`${b.key === r.board ? '✅ ' : ''}${b.icon} ${b.title}`, `top:${b.key}`)), back()];
