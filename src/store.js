@@ -1,6 +1,6 @@
 // Rashq store ("الرشق"): members spend points on SMM services (members, views, reactions, boosts…).
 // Orders go to an SMM panel through the standard "API v2" (SMM8 by default; any v2 panel works).
-import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3 } from './db.js';
+import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3, setSettings } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
 import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from './links.js';
@@ -9,6 +9,7 @@ export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'ت
 const ACTIVE = ['pending', 'processing'];
 
 // ---------- SMM panels (API v2). Up to 3: SMM_API_KEY (+SMM_API_URL), SMM2_API_URL + SMM2_API_KEY, SMM3_…
+// Orders go to the main panel (setting panel_main) and move to the next one when it runs out of money.
 const DEFAULT_URL = 'https://smm8.com/api/v2';
 function panelConf(env, n = 1) {
   const p = n === 1 ? 'SMM' : `SMM${n}`;
@@ -20,6 +21,22 @@ function panelConf(env, n = 1) {
 export function panels(env) {
   return [1, 2, 3].map((n) => panelConf(env, n)).filter(Boolean);
 }
+
+/** Panel numbers in the order orders try them: the main one (setting panel_main), then the rest. */
+export function panelOrder(env, s = {}) {
+  const list = panels(env).map((p) => p.n);
+  const main = Number(s.panel_main) || 0;
+  return list.includes(main) ? [main, ...list.filter((n) => n !== main)] : list;
+}
+const panelName = (env, n) => (panelConf(env, n) || {}).name || `لوحة ${n}`;
+
+// A panel that said "not enough funds" is skipped for a few minutes so orders don't wait on it.
+const dry = new Map(); // panel n → until (ms)
+const DRY_MS = 5 * 60_000;
+const warned = new Map(); // panel n → last owner warning (ms)
+const NO_FUNDS = /fund|balance|money|insufficient|not enough|رصيد/i;
+const BAD_SERVICE = /service|disabled|not active|inactive|unavailable/i;
+const BAD_INPUT = /link|url|username|quantity|min|max|active order|private/i;
 
 export async function panel(env, action, params = {}, n = 1) {
   const conf = panelConf(env, Number(n) || 1);
@@ -146,24 +163,15 @@ export async function handleStore(x, path, body, user, s) {
       const { insertedId } = await c.orders.insertOne(order);
       await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `رشق: ${service.name} × ${quantity}`, createdAt: t });
 
-      let res;
-      try {
-        res = await panel(env, 'add', { service: service.providerServiceId, link, quantity }, service.panel || 1);
-      } catch (e) {
-        res = { error: e.message };
-      }
-      if (!res || !res.order) {
-        // The panel refused: give everything back.
-        await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'failed', error: String((res && res.error) || 'unknown').slice(0, 200), refunded: cost, updatedAt: new Date() } });
+      const placed = await placeOrder(env, c, service, link, quantity, s);
+      if (!placed.order) {
+        // No panel took it: give everything back.
+        await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'failed', error: String(placed.error || 'unknown').slice(0, 200), refunded: cost, updatedAt: new Date() } });
         await addPoints(c, user.telegramId, cost, `استرجاع: ${service.name} (فشل الطلب)`);
-        const err = String((res && res.error) || '');
-        if (/fund|balance|money/i.test(err)) {
-          if (env.OWNER_ID) await sendMessage(env, c, Number(env.OWNER_ID), '⚠️ رصيد لوحة الرشق (SMM) خلص! اشحنها حتى ترجع الطلبات تشتغل.');
-          throw new ApiError('الرشق مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
-        }
+        if (placed.busy) throw new ApiError('الرشق مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
         throw new ApiError('ما انقبل الطلب ورجعت نقاطك. تأكد من الرابط (القناة لازم تكون عامة) وحاول مرة ثانية.', 422, 'PANEL_REFUSED');
       }
-      await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(res.order), updatedAt: new Date() } });
+      await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(placed.order), panel: placed.panel, providerServiceId: placed.providerServiceId, updatedAt: new Date() } });
       return { ok: true, cost, order: String(insertedId) };
     }
 
@@ -172,6 +180,63 @@ export async function handleStore(x, path, body, user, s) {
   }
 }
 
+
+// Where a service can be ordered: its saved routes (one per panel, filled by "جيب الخدمات"),
+// or for a service added by hand, just its own panel.
+function routesOf(service) {
+  if (Array.isArray(service.routes) && service.routes.length) return service.routes;
+  return [{ panel: service.panel || 1, providerServiceId: service.providerServiceId, min: service.min, max: service.max }];
+}
+
+/**
+ * Sends the order to the main panel; if that panel is out of money, down, or no longer has the
+ * service, tries the next one. Returns { order, panel, providerServiceId } or { error, busy }.
+ */
+async function placeOrder(env, c, service, link, quantity, s) {
+  const order = panelOrder(env, s);
+  const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 99 : i; };
+  const usable = routesOf(service)
+    .filter((r) => panelConf(env, r.panel) && r.providerServiceId && (!r.min || quantity >= r.min) && (!r.max || quantity <= r.max))
+    .sort((a, b) => rank(a.panel) - rank(b.panel));
+  // Panels that just ran dry go last (they may have been topped up since).
+  const now = Date.now();
+  const tries = [...usable.filter((r) => !(dry.get(r.panel) > now)), ...usable.filter((r) => dry.get(r.panel) > now)];
+  let error = 'ماكو لوحة تقبل هالطلب', busy = !tries.length;
+  for (let i = 0; i < tries.length; i++) {
+    const r = tries[i];
+    let res;
+    try {
+      res = await panel(env, 'add', { service: r.providerServiceId, link, quantity }, r.panel);
+    } catch (e) {
+      error = e.message; busy = true;
+      continue; // panel down → next one
+    }
+    if (res && res.order) {
+      dry.delete(r.panel);
+      return { order: res.order, panel: r.panel, providerServiceId: r.providerServiceId };
+    }
+    error = String((res && res.error) || 'unknown');
+    if (NO_FUNDS.test(error)) {
+      busy = true;
+      dry.set(r.panel, Date.now() + DRY_MS);
+      await warnOwner(env, c, r.panel, tries[i + 1] && tries[i + 1].panel);
+      continue;
+    }
+    if (BAD_SERVICE.test(error) && !BAD_INPUT.test(error)) { busy = false; continue; }
+    return { error, busy: false }; // bad link or quantity: another panel would refuse it too
+  }
+  return { error, busy };
+}
+
+// Tells the owner once an hour per panel that its balance ran out (and where orders go now).
+async function warnOwner(env, c, n, next) {
+  if (!env.OWNER_ID || Date.now() - (warned.get(n) || 0) < 3600_000) return;
+  warned.set(n, Date.now());
+  const msg = `⚠️ رصيد لوحة الرشق <b>${escapeHtml(panelName(env, n))}</b> خلص!\n` + (next
+    ? `الطلبات هسه تروح تلقائياً لـ <b>${escapeHtml(panelName(env, next))}</b>. اشحنها وترجع الطلبات إلها لحالها.`
+    : 'ماكو لوحة ثانية بيها رصيد، فالطلبات واكفة. اشحنها حتى ترجع تشتغل.');
+  await sendMessage(env, c, Number(env.OWNER_ID), msg).catch(() => {});
+}
 
 // Groups the panel's Telegram services into the kinds the store sells, cheapest first.
 const AUTO = [
@@ -195,34 +260,69 @@ const FAST = /instant|fast|super ?fast|quick|speed|⚡|🚀|real ?time|start ?0|
 const SLOW = /slow|drip|gradual|delay/i;
 const speedRank = (v) => (SLOW.test(v.name) ? 2 : FAST.test(v.name) ? 0 : 1);
 
-async function autofill({ env, c }, body = {}) {
-  const n = Number(body.panel) || 1;
-  const list = await panel(env, 'services', {}, n);
-  if (!Array.isArray(list)) throw new ApiError('اللوحة رجعت خطأ: ' + (list && list.error ? list.error : 'غير معروف'), 502);
-  const tgList = list.filter((v) => {
-    const n = `${v.name} ${v.category}`.toLowerCase();
-    const type = String(v.type || 'Default').toLowerCase();
-    return /telegram|\btg\b|تيليجرام|تلگرام/.test(n) && (type === 'default' || type === '') && Number(v.rate) > 0;
-  });
-  const mult = Number((await getSettings(c)).price_multiplier) || 600;
-  const have = new Set((await c.services.find({ autoKey: { $ne: null } }).project({ autoKey: 1 }).toArray()).map((v) => v.autoKey));
+const telegramOnly = (list) => list.filter((v) => {
+  const n = `${v.name} ${v.category}`.toLowerCase();
+  const type = String(v.type || 'Default').toLowerCase();
+  return /telegram|\btg\b|تيليجرام|تلگرام/.test(n) && (type === 'default' || type === '') && Number(v.rate) > 0;
+});
+// Fastest kind first (instant/fast in the name), then the cheapest of those.
+const pickBest = (list, g) => list
+  .filter((v) => g.test(`${v.name} ${v.category}`.toLowerCase(), v))
+  .sort((a, b) => speedRank(a) - speedRank(b) || Number(a.rate) - Number(b.rate))[0];
+const toRoute = (n, v) => ({ panel: n, providerServiceId: Number(v.service), providerName: String(v.name).slice(0, 160), providerRate: Number(v.rate), min: Math.max(1, Number(v.min) || 1), max: Math.min(Number(v.max) || 100000, 100000) });
+
+/**
+ * Reads every panel's catalogue and, for each kind the store sells, picks the best service on each
+ * panel. The main panel's choice is used first; the others are the fallbacks. New kinds are added
+ * (and priced) only when addNew is set; prices of existing services are never changed here.
+ */
+export async function syncServices({ env, c }, { addNew = true } = {}) {
+  const s = await getSettings(c);
+  const order = panelOrder(env, s);
+  if (!order.length) throw new ApiError('ماكو لوحة مضبوطة', 503, 'NO_PANEL');
+  const lists = await Promise.all(order.map((n) => panel(env, 'services', {}, n).then((l) => (Array.isArray(l) ? telegramOnly(l) : null)).catch(() => null)));
+  const okPanels = order.filter((_, i) => lists[i]);
+  if (!okPanels.length) throw new ApiError('اللوحات ما رجعت خدمات، جرّب بعد شوية', 502);
+  const mult = Number(s.price_multiplier) || 600;
+  const existing = new Map((await c.services.find({ autoKey: { $ne: null } }).toArray()).map((v) => [v.autoKey, v]));
   const t = new Date();
-  const added = [];
+  const added = [], updated = [];
   for (const g of AUTO) {
-    if (have.has(g.key)) continue;
-    // Fastest kind first (instant/fast in the name), then the cheapest of those.
-    const best = tgList
-      .filter((v) => g.test(`${v.name} ${v.category}`.toLowerCase(), v))
-      .sort((a, b) => speedRank(a) - speedRank(b) || Number(a.rate) - Number(b.rate))[0];
-    if (!best) continue;
-    await c.services.insertOne({
-      autoKey: g.key, panel: n, providerServiceId: Number(best.service), providerName: String(best.name).slice(0, 160),
-      name: g.name, category: g.cat, desc: '', pointsPer1000: nicePrice(Number(best.rate) * mult), min: Math.max(1, Number(best.min) || 1), max: Math.min(Number(best.max) || 100000, 100000),
-      providerRate: Number(best.rate), active: true, sort: AUTO.indexOf(g), createdAt: t, updatedAt: t,
+    const cur = existing.get(g.key);
+    if (!cur && !addNew) continue;
+    const routes = [];
+    order.forEach((n, i) => {
+      if (lists[i]) { const best = pickBest(lists[i], g); if (best) routes.push(toRoute(n, best)); return; }
+      // Panel didn't answer: keep what we had for it.
+      const old = cur && routesOf(cur).find((r) => r.panel === n);
+      if (old) routes.push(old);
     });
-    added.push(g.name);
+    if (!routes.length) continue;
+    const first = routes[0];
+    // A range every panel accepts, so a fallback never refuses the quantity.
+    let min = Math.max(...routes.map((r) => r.min || 1)), max = Math.min(...routes.map((r) => r.max || 100000));
+    if (min > max) ({ min, max } = first);
+    const set = { routes, panel: first.panel, providerServiceId: first.providerServiceId, providerName: first.providerName, providerRate: first.providerRate, min, max, updatedAt: t };
+    if (cur) {
+      await c.services.updateOne({ _id: cur._id }, { $set: set });
+      updated.push(g.name);
+    } else {
+      await c.services.insertOne({ autoKey: g.key, name: g.name, category: g.cat, desc: '', pointsPer1000: nicePrice(first.providerRate * mult), active: true, sort: AUTO.indexOf(g), createdAt: t, ...set });
+      added.push(g.name);
+    }
   }
-  return { added, scanned: tgList.length };
+  return { added, updated, scanned: lists.reduce((a, l) => a + (l ? l.length : 0), 0), panels: okPanels.map((n) => panelName(env, n)) };
+}
+
+// Once a day (cron): refresh the routes, so a service a panel removed is replaced on its own.
+export async function dailyServiceSync(x) {
+  const { c } = x;
+  const day = baghdadDay();
+  const s = await getSettings(c);
+  if (s.services_synced === day || !panels(x.env).length) return;
+  await setSettings(c, { services_synced: day });
+  if (!(await c.services.countDocuments({ autoKey: { $ne: null } }))) return;
+  await syncServices(x, { addNew: false });
 }
 
 // ---------- admin side
@@ -243,7 +343,7 @@ export async function handleStoreAdmin(x, path, body) {
       return { panels: out, error: null };
     }
     case 'store/autofill':
-      return autofill(x, body);
+      return syncServices(x, { addNew: true });
     case 'store/autoprice': {
       // points per 1000 = panel cost ($ per 1000) × multiplier, rounded to friendly numbers.
       const mult = Number(body.multiplier) || Number((await getSettings(c)).price_multiplier) || 600;
@@ -273,7 +373,7 @@ export async function handleStoreAdmin(x, path, body) {
     }
     case 'store/services': {
       const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
-      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, panel: v.panel || 1, providerRate: v.providerRate, providerName: v.providerName || null })), panels: panels(env).map((p) => ({ n: p.n, name: p.name })) };
+      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, panel: v.panel || 1, providerRate: v.providerRate, providerName: v.providerName || null, routes: routesOf(v).map((r) => ({ panel: r.panel, name: panelName(env, r.panel), rate: r.providerRate ?? null })) })), panels: panels(env).map((p) => ({ n: p.n, name: p.name })), main: panelOrder(env, await getSettings(c))[0] || 1 };
     }
     case 'store/add': {
       const providerServiceId = Number(body.providerServiceId);

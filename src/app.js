@@ -4,7 +4,7 @@ import { appUrl as fixAppUrl, verifyInitData, tg } from './tg.js';
 import { ApiError, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
-import { runOrders } from './store.js';
+import { dailyServiceSync, runOrders } from './store.js';
 import { syncRefunds } from './stars.js';
 import { payWeeklyPrizes } from './rank.js';
 import { getSettings } from './db.js';
@@ -48,6 +48,7 @@ export async function handle(request, env, db) {
     if (path === '/__cron') {
       if (!sameSecret(request.headers.get('x-cron-key'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
       await runOrders(x).catch((e) => console.error('orders', e));
+      if (new Date().getUTCMinutes() === 7) await dailyServiceSync(x).catch((e) => console.error('sync', e));
       if (new Date().getUTCMinutes() % 10 === 0) await syncRefunds(x).catch((e) => console.error('refunds', e));
       await payWeeklyPrizes(env, c, await getSettings(c)).catch((e) => console.error('prizes', e));
       await runBroadcast(x);
