@@ -1,6 +1,6 @@
 // Mini App API for members. Every call is signed with Telegram initData.
 import { addPoints, displayName, getSettings, isAdmin, ms, now, oid, round3, upsertUser } from './db.js';
-import { chatUrl, missingForcedChats, newCaptcha, parseRefToken, qualifyReferral, refLink, registerReferral } from './logic.js';
+import { chatUrl, missingForcedChats, newCaptcha, onNewUser, parseRefToken, qualifyReferral, refLink } from './logic.js';
 import { checkMember, userPhotoUrl } from './tg.js';
 import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
@@ -35,7 +35,7 @@ export function taskView(t) {
 async function enter(x, auth, s) {
   const { env, c } = x;
   const { user, isNew } = await upsertUser(c, auth.user);
-  if (isNew) await registerReferral(c, user, parseRefToken(auth.startParam), true);
+  if (isNew) await onNewUser(env, c, user, parseRefToken(auth.startParam));
   const admin = await isAdmin(env, c, user.telegramId);
   if (user.isBanned) return { user, admin, gate: { type: 'banned', reason: user.banReason || null } };
   if (s.maintenance === '1' && !admin) return { user, admin, gate: { type: 'maintenance' } };
@@ -79,6 +79,7 @@ export async function handleApi(x, path, body, auth) {
         bonus,
         leaderboard: s.lb_enabled === '1',
         theme: s.theme || 'gold',
+        support: s.support_user ? String(s.support_user).replace(/^@/, '') : null,
         orders: orders.map((o) => ({ service: o.serviceName, quantity: o.quantity, status: o.status, remains: o.remains ?? null, at: ms(o.createdAt) })),
       };
     }

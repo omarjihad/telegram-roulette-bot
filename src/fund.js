@@ -4,6 +4,7 @@
 import { addPoints, displayName, oid, round3 } from './db.js';
 import { ApiError } from './api.js';
 import { checkMember, escapeHtml, resolveChatAsAdmin, sendMessage } from './tg.js';
+import { notifyOwner, who } from './notify.js';
 
 const fundCfg = (s) => ({
   enabled: s.fund_enabled === '1',
@@ -57,6 +58,7 @@ export async function handleFund(x, path, body, user, s) {
         pricePerMember: cfg.price, rewardPerJoin: cfg.reward, cost, refunded: 0, status: 'active', createdAt: t, updatedAt: t,
       });
       await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `تمويل: ${chat.title} × ${target}`, createdAt: t });
+      await notifyOwner(env, c, 'fund', `📈 <b>تمويل جديد</b>\n\n👤 ${who(user)}\n📢 <a href="${escapeHtml(chat.url)}">${escapeHtml(chat.title)}</a>\n👥 ${target.toLocaleString('en-US')} عضو · 💰 ${cost} نقطة`);
       return { ok: true, id: String(insertedId), cost };
     }
 

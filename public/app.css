@@ -470,3 +470,11 @@ input.mini { width: 70px; padding: 6px; border-radius: 8px; border: 1px solid va
 .lw { display: inline-flex; align-items: center; gap: 6px; }
 .lw .medal { width: 24px; height: 24px; }
 img.win-coin { object-fit: contain; background: none; box-shadow: none; }
+
+/* admin: statistics by period */
+.stat-card { display: grid; gap: 8px; }
+.seg-sm button { font-size: 12px; padding: 6px 4px; }
+.stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.stat-grid .st { display: grid; gap: 2px; padding: 10px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
+.stat-grid .st b { font-size: 17px; }
+.stat-grid .st span { font-size: 12px; color: var(--text-dim); }

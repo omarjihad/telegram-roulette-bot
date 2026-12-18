@@ -3,6 +3,7 @@ import { applyEconomy, addPoints, displayName, escRe, getSettings, isAdmin, oid,
 import { ApiError, TASK_TYPES, taskView } from './api.js';
 import { escapeHtml, normalizeChat, resolveChatAsAdmin, sendMessage, tg } from './tg.js';
 import { handleStoreAdmin, panel } from './store.js';
+import { periodStats, range } from './notify.js';
 
 // Asks the panel to cancel an order too (not every service allows it; errors are ignored).
 const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
@@ -52,6 +53,11 @@ export async function handleAdmin(x, path, body, auth) {
         c.payments.aggregate([{ $group: { _id: null, sum: { $sum: '$stars' } } }]).toArray(),
       ]);
       return { users, new24, active24, blocked, points: round3(pts[0] ? pts[0].sum : 0), refs, taskClaims, stars: stars[0] ? stars[0].sum : 0, role };
+    }
+
+    case 'stats/period': {
+      const r = range(String(body.range || 'today'));
+      return { title: r.title, ...(await periodStats(c, r.from, r.to)) };
     }
 
     // ---------- tasks

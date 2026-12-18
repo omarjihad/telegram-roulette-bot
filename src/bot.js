@@ -1,6 +1,6 @@
 // Telegram webhook: /start, invites and join/leave events.
 import { upsertUser } from './db.js';
-import { onChatLeave, parseRefToken, registerReferral, revokeReferral } from './logic.js';
+import { onChatLeave, onNewUser, parseRefToken, revokeReferral } from './logic.js';
 import { appUrl as fixAppUrl, tg } from './tg.js';
 import { onPaid, onPreCheckout, onRefunded } from './stars.js';
 import { onFundLeave } from './fund.js';
@@ -30,7 +30,7 @@ export async function handleUpdate(x, update, appUrl) {
     if (text.startsWith('/start')) {
       // Invites only count for brand-new users, so register them before anything else.
       const { user, isNew } = await upsertUser(c, msg.from);
-      await registerReferral(c, user, parseRefToken(text.split(/\s+/)[1] || ''), isNew);
+      if (isNew) await onNewUser(env, c, user, parseRefToken(text.split(/\s+/)[1] || ''));
     }
     return handleChat(x, update, appUrl);
   }

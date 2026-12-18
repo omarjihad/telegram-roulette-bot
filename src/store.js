@@ -3,6 +3,7 @@
 import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3, setSettings } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
+import { notifyOwner, who } from './notify.js';
 import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from './links.js';
 
 export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
@@ -172,6 +173,7 @@ export async function handleStore(x, path, body, user, s) {
         throw new ApiError('ما انقبل الطلب ورجعت نقاطك. تأكد من الرابط (القناة لازم تكون عامة) وحاول مرة ثانية.', 422, 'PANEL_REFUSED');
       }
       await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(placed.order), panel: placed.panel, providerServiceId: placed.providerServiceId, updatedAt: new Date() } });
+      await notifyOwner(env, c, 'orders', `⚡ <b>طلب رشق جديد</b>\n\n👤 ${who(user)}\n📦 ${escapeHtml(service.name)} × <b>${quantity.toLocaleString('en-US')}</b>\n🔗 ${escapeHtml(link)}\n💰 ${cost} نقطة · 🏪 ${escapeHtml(panelName(env, placed.panel))} (#${escapeHtml(placed.order)})`);
       return { ok: true, cost, order: String(insertedId) };
     }
 
