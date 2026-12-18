@@ -943,9 +943,9 @@
       const pName = (n) => { const p = (sv.panels || []).find((x) => x.n === (n || 1)); return p && (sv.panels || []).length > 1 ? ` · لوحة ${p.n} (${p.name})` : ''; };
       box.innerHTML = `
         ${pn.error ? `<div class="card" style="border-color:rgba(239,68,68,.6);font-size:13.5px;line-height:1.8">⚠️ ${esc(pn.error)}</div>` : pn.panels.map((p) => `<div class="card balance-bar"><span>${pn.panels.length > 1 ? `لوحة ${p.n}: ` : 'رصيد '}${esc(p.name)}</span><b>${p.error ? '⚠️ ' + esc(p.error) : esc(p.balance) + ' ' + esc(p.currency)}</b></div>`).join('')}
-        ${pn.panels && pn.panels.length > 1 ? `<label class="field">اللوحة اللي تجيب منها وتبحث بيها<select id="pSel">${pn.panels.map((p) => `<option value="${p.n}">لوحة ${p.n} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
-        <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب خدمات تيليجرام تلقائياً</button>
-        <p class="muted" style="margin:0">يختار لكل نوع أسرع خدمة (اللي اسمها بيه Instant أو Fast)، وإذا ماكو ياخذ الأرخص. يسعّرها تلقائياً (كلفة × ${esc(s.price_multiplier)}) وتشتغل فوراً. حتى تبدّل خدمة بطيئة: احذفها واضغط الزر مرة ثانية، أو ابحث واختار غيرها.</p>
+        ${pn.panels && pn.panels.length > 1 ? `<label class="field">اللوحة الأساسية (الطلبات تروحلها أول، وإذا خلص رصيدها تروح للثانية تلقائياً)<select id="pSel">${pn.panels.map((p) => `<option value="${p.n}" ${p.n === sv.main ? 'selected' : ''}>لوحة ${p.n} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+        <button class="btn btn-primary" id="autoFill" ${pn.error ? 'disabled' : ''}>⚡ جيب وحدّث خدمات تيليجرام من ${pn.panels && pn.panels.length > 1 ? 'كل اللوحات' : 'اللوحة'}</button>
+        <p class="muted" style="margin:0">يختار لكل نوع أسرع خدمة (اللي اسمها بيه Instant أو Fast)، وإذا ماكو ياخذ الأرخص${pn.panels && pn.panels.length > 1 ? '، من كل لوحة: وحدة من الأساسية ووحدة احتياط من الثانية' : ''}. الجديدة تتسعّر تلقائياً (كلفة × ${esc(s.price_multiplier)}) وتشتغل فوراً، والموجودة تتحدّث بدون ما يتغير سعرها. البوت يحدّثها لحاله كل يوم.</p>
         <button class="btn btn-secondary" id="autoPrice">💰 سعّر كل الخدمات تلقائياً (كلفة × ${esc(s.price_multiplier)})</button>
         <form id="fSearch" class="two"><label class="field" style="grid-column:1/-1">ابحث بخدمات اللوحة (مثلاً: telegram members)<input name="q" value="telegram"></label>
           <button class="btn btn-secondary" style="grid-column:1/-1">🔍 بحث</button></form>
@@ -965,7 +965,7 @@
         </form>
         <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
         ${sv.services.length ? '<p class="muted" style="margin:0">اكتب سعر كل خدمة بالنقاط لكل 1000 بالمربع، وتنحفظ وتشتغل لحالها.</p>' : ''}
-        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)}${pName(v.panel)} · ${esc(v.link ? v.link.label : '')} · كلفتك $${v.providerRate ?? '?'}/1000 · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
+        ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)}${v.routes && v.routes.length > 1 ? ' · ' + v.routes.map((r, i) => `${i ? 'احتياط ' : ''}${esc(r.name)} $${r.rate ?? '?'}`).join(' ← ') : pName(v.panel) + ` · كلفتك $${v.providerRate ?? '?'}/1000`} · ${esc(v.link ? v.link.label : '')} · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
           <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
         ${od.orders.map((o) => `<div class="row"><span>${stOrder[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}${o.error ? ' · ' + esc(o.error) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref2="${o.id}">↩️ رجّع</button>` : ''}</div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
@@ -999,10 +999,12 @@
         toast(`💰 تسعّرت ${r.priced} خدمة وصارت شغالة`);
         drawStore();
       });
+      const ps = form('pSel');
+      if (ps) ps.onchange = () => busy(null, async () => { await api('admin/settings/set', { settings: { panel_main: ps.value } }); s.panel_main = ps.value; toast('💾 صارت هي الأساسية'); drawStore(); });
       const af = form('autoFill');
       if (af) af.onclick = () => busy(af, async () => {
-        const r = await api('admin/store/autofill', { panel: curPanel() });
-        toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة وتسعّرت وصارت شغالة` : 'ماكو خدمات جديدة تنضاف');
+        const r = await api('admin/store/autofill');
+        toast(r.added.length ? `✅ انضافت ${r.added.length} خدمة${r.updated.length ? ` وتحدّثت ${r.updated.length}` : ''}` : r.updated.length ? `🔄 تحدّثت ${r.updated.length} خدمة من ${r.panels.join(' و ')}` : 'ماكو خدمات تنضاف');
         drawStore();
       });
     };

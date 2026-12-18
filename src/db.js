@@ -64,7 +64,9 @@ export const DEFAULT_SETTINGS = {
   stars_enabled: '1',
   stars_rate: '1',            // points per star
   stars_min: '1',
-  price_multiplier: '600',    // auto price: points per 1000 = panel cost in $ × this
+  price_multiplier: '600',
+  panel_main: '',             // the SMM panel orders go to first (1, 2 or 3); empty = panel 1
+  services_synced: '',        // last day the services were refreshed from the panels (cron)    // auto price: points per 1000 = panel cost in $ × this
   fund_enabled: '1',
   fund_price: '0.7',          // التمويل: points per real member the channel owner pays
   fund_reward: '0.5',         // points the member earns for joining (the 0.2 left is the bot's fee)
@@ -94,6 +96,8 @@ export const RECOMMENDED = {
   stars_rate: '1',
   stars_min: '1',
   price_multiplier: '600',
+  panel_main: '',             // the SMM panel orders go to first (1, 2 or 3); empty = panel 1
+  services_synced: '',        // last day the services were refreshed from the panels (cron)
 };
 export const RECOMMENDED_TASK_REWARD = 0.25;
 const ECONOMY_VERSION = 2;
