@@ -1,4 +1,4 @@
-// Messages to the owner: new members, invites, rashq orders, funding, stars, and daily/weekly/monthly reports.
+// Messages to the owner and admins: new members, invites, rashq orders, funding, stars, and daily/weekly/monthly reports.
 // Each kind can be turned off from admin (settings notify_*). Sends never slow the member down or fail their action.
 import { baghdadDay, getSettings, round3, setSettings } from './db.js';
 import { escapeHtml, sendMessage } from './tg.js';
@@ -14,13 +14,27 @@ export function who(u) {
   return `<a href="tg://user?id=${Number(id)}">${escapeHtml(name)}</a>${at} · <code>${Number(id)}</code>`;
 }
 
-/** Sends to the owner if that kind is on. kind: users | refs | orders | fund | stars | reports */
+/** The owner and every admin added from الإدارة ← المشرفين (each once). */
+export async function staffIds(env, c) {
+  const ids = new Set();
+  if (Number(env.OWNER_ID)) ids.add(Number(env.OWNER_ID));
+  const admins = await c.admins.find({}).project({ telegramId: 1 }).toArray().catch(() => []);
+  for (const a of admins) if (Number(a.telegramId)) ids.add(Number(a.telegramId));
+  return [...ids];
+}
+
+/** Sends the same message to the owner and all admins. */
+export async function sendStaff(env, c, text) {
+  const ids = await staffIds(env, c);
+  await Promise.all(ids.map((id) => sendMessage(env, c, id, text).catch(() => {})));
+}
+
+/** Sends to the owner and admins if that kind is on. kind: users | refs | orders | fund | stars | reports */
 export async function notifyOwner(env, c, kind, text) {
-  if (!env.OWNER_ID) return;
   try {
     const s = await getSettings(c);
     if (s[`notify_${kind}`] === '0') return;
-    await sendMessage(env, c, Number(env.OWNER_ID), text);
+    await sendStaff(env, c, text);
   } catch (e) {
     console.error('notify', e);
   }
@@ -105,7 +119,6 @@ export function range(name, t = Date.now()) {
  * on the 1st also last month's. Runs once per day (setting report_day).
  */
 export async function sendReports(env, c) {
-  if (!env.OWNER_ID) return;
   const day = baghdadDay();
   const s = await getSettings(c);
   if (s.report_day === day) return;
@@ -120,7 +133,7 @@ export async function sendReports(env, c) {
     const r = range(name, t);
     const st = await periodStats(c, r.from, r.to);
     const label = name === 'yesterday' ? `${r.title} (${baghdadDay(r.from.getTime())})` : r.title;
-    await sendMessage(env, c, Number(env.OWNER_ID), statsText(label, st)).catch(() => {});
+    await sendStaff(env, c, statsText(label, st));
   }
 }
 

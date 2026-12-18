@@ -902,7 +902,7 @@
 
       <details class="card"><summary>🔔 الإشعارات والتقارير</summary><div class="inner">
         <form id="fNotify" class="inner" style="padding:0">
-          <p class="muted" style="margin:0">توصلك رسالة بالبوت (للمالك) عن كل وحدة شغالة.</p>
+          <p class="muted" style="margin:0">توصل رسالة بالبوت للمالك ولكل المشرفين عن كل وحدة شغالة.</p>
           ${[['notify_users', '🆕 عضو جديد يدخل البوت (ويا الداعي إذا دخل من رابط)'], ['notify_refs', '✅ دعوة انحسبت (بعد الاشتراك الإجباري)'], ['notify_orders', '⚡ طلب رشق'], ['notify_fund', '📈 تمويل جديد'], ['notify_stars', '⭐ شحن نجوم'], ['notify_reports', '📊 تقرير كل يوم، وكل أسبوع (السبت)، وكل شهر']].map(([k, l]) => `<label class="field">${l}<select name="${k}"><option value="1">شغال</option><option value="0" ${s[k] === '0' ? 'selected' : ''}>مطفي</option></select></label>`).join('')}
           <button class="btn btn-primary">💾 حفظ</button>
         </form>
