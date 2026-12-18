@@ -56,6 +56,26 @@ async function enter(ctx) {
   return null;
 }
 
+// ---------- level, bonus and win lines (same numbers as the Mini App)
+const bar = (p, n = 10) => '▰'.repeat(Math.round(p * n)) + '▱'.repeat(n - Math.round(p * n));
+function levelLine(me) {
+  const L = me.level;
+  if (!L) return '';
+  return `\n${L.icon} المستوى: <b>${escapeHtml(L.name)}</b>` + (L.next ? `\n${bar(L.progress)} باقي ${fmt(L.next.need)} نقطة لـ${escapeHtml(L.next.name)} ${L.next.icon}` : ' · أعلى مستوى 🔥');
+}
+function bonusLine(b) {
+  if (!b) return '';
+  return b.got ? '\n🎁 بونص اليوم: ✅ أخذته' : `\n🎁 بونص اليوم: ${b.done}/${b.need} مهام → +${fmt(b.reward)} نقطة`;
+}
+/** "+0.5 نقطة" toast after a task/channel, with the bonus progress. */
+async function winToast(ctx, r) {
+  let t = `🎉 +${fmt(r.reward)} نقطة`;
+  const b = r.bonus;
+  if (b && b.paid) t += `\n🎁 كملت ${b.need} مهام اليوم! +${fmt(b.paid)} نقطة بونص`;
+  else if (b && !b.got && b.done < b.need) t += `\n🔥 ${b.done}/${b.need} مهام اليوم · كمّل ${b.need - b.done} وتاخذ ${fmt(b.reward)} بونص`;
+  await ctx.toast(t, !!(b && b.paid));
+}
+
 // ---------- screens
 async function home(ctx, me) {
   const rows = [
@@ -63,12 +83,13 @@ async function home(ctx, me) {
     [btn('📈 التمويل', 'fund'), btn('⭐ شحن نقاط', 'stars')],
     [btn('👤 حسابي', 'acct'), btn('📦 طلباتي', 'orders')],
   ];
+  if (me.leaderboard) rows.push([btn('🏆 المتصدرين', 'top:refs')]);
   if (ctx.appUrl) rows.push([{ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } }]);
-  await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة\n\nاختار من الأزرار 👇`, rows);
+  await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}\n\nاختار من الأزرار 👇`, rows);
 }
 
 async function collect(ctx, me) {
-  await ctx.show(`💰 <b>تجميع النقاط</b>\nرصيدك: <b>${fmt(me.user.points)}</b> نقطة\n\nاختار طريقة 👇`, [
+  await ctx.show(`💰 <b>تجميع النقاط</b>\nرصيدك: <b>${fmt(me.user.points)}</b> نقطة${bonusLine(me.bonus)}\n\nاختار طريقة 👇`, [
     [btn('🔥 الدخول اليومي', 'daily'), btn('🎯 المهام', 'tasks:0')],
     [btn('📈 قنوات ممولة', 'fearn:0'), btn('👥 الإحالات', 'refs')],
     [btn('⭐ شحن بالنجوم', 'stars')],
@@ -140,7 +161,19 @@ async function starsInvoice(ctx, n) {
 async function account(ctx, me) {
   const h = await ctx.api('history');
   const lines = h.items.slice(0, 6).map((i) => `${i.amount >= 0 ? '➕' : '➖'} ${fmt(Math.abs(i.amount))} · ${escapeHtml(i.reason)}`).join('\n') || 'ماكو حركات بعد';
-  await ctx.show(`👤 <b>حسابي</b>\n\n🆔 <code>${me.user.id}</code>\n💰 الرصيد: <b>${fmt(me.user.points)}</b> نقطة\n👥 دعوات: ${me.stats.refs} · 🎯 مهام: ${me.stats.tasks}\n\n📜 <b>آخر الحركات</b>\n${lines}`, [[btn('📦 طلباتي', 'orders'), btn('👥 الإحالات', 'refs')], back()]);
+  await ctx.show(`👤 <b>حسابي</b>\n\n🆔 <code>${me.user.id}</code>\n💰 الرصيد: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}\n👥 دعوات: ${me.stats.refs} · 🎯 مهام: ${me.stats.tasks}\n\n📜 <b>آخر الحركات</b>\n${lines}`, [[btn('📦 طلباتي', 'orders'), btn('👥 الإحالات', 'refs')], ...(me.leaderboard ? [[btn('🏆 المتصدرين', 'top:refs')]] : []), back()]);
+}
+
+// ---------- المتصدرين
+async function top(ctx, board) {
+  const r = await ctx.api('top', { board });
+  const B = r.boards.find((b) => b.key === r.board) || r.boards[0];
+  const medal = ['🥇', '🥈', '🥉'];
+  const lines = r.top.map((p) => `${medal[p.rank - 1] || p.rank + '.'} ${escapeHtml(p.name)} — <b>${fmt(p.n)}</b> ${B.unit}${r.prizes[p.rank - 1] > 0 ? ` (🎁 ${fmt(r.prizes[p.rank - 1])})` : ''}${p.me ? ' ← انت' : ''}`).join('\n') || 'بعد محد بدأ هالأسبوع، كون الأول! 🏁';
+  const left = Math.max(0, r.endsAt - Date.now()), d = Math.floor(left / 864e5), h = Math.floor((left % 864e5) / 36e5);
+  const prizes = r.prizes.map((p, i) => (p > 0 ? `${medal[i] || i + 1 + '.'} ${fmt(p)}` : '')).filter(Boolean).join(' · ');
+  const rows = [r.boards.map((b) => btn(`${b.key === r.board ? '✅ ' : ''}${b.icon} ${b.title}`, `top:${b.key}`)), back()];
+  await ctx.show(`🏆 <b>المتصدرين · ${B.icon} ${escapeHtml(B.title)}</b>\nترتيب هالأسبوع · ينتهي بعد ${d} يوم و ${h} ساعة\n${prizes ? `🎁 الجوائز بالنقاط: ${prizes}\n` : ''}\n${lines}\n\n📍 ترتيبك: <b>${r.me.rank || '—'}</b> · ${fmt(r.me.n)} ${B.unit}`, rows);
 }
 
 async function orders(ctx) {
@@ -249,7 +282,7 @@ async function fundMine(ctx) {
 }
 
 // ---------- routing
-const COMMANDS = { '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders', '/ref': 'refs' };
+const COMMANDS = { '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders', '/ref': 'refs', '/top': 'top:refs' };
 
 async function route(ctx, me, data) {
   const [cmd, a, b] = data.split(':');
@@ -265,16 +298,17 @@ async function route(ctx, me, data) {
     case 'tasks': return oneByOne(ctx, 'tasks', Number(a) || 0);
     case 'tc': {
       const r = await ctx.api('tasks/claim', { id: a });
-      await ctx.toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
+      await winToast(ctx, r);
       return oneByOne(ctx, 'tasks', Number(b) || 0);
     }
     case 'fearn': return oneByOne(ctx, 'fund', Number(a) || 0);
     case 'fj': {
       const r = await ctx.api('fund/join', { id: a });
-      await ctx.toast(`🎉 انضافت ${fmt(r.reward)} نقطة`);
+      await winToast(ctx, r);
       return oneByOne(ctx, 'fund', Number(b) || 0);
     }
     case 'refs': return refs(ctx);
+    case 'top': return top(ctx, a || 'refs');
     case 'stars': return stars(ctx, me);
     case 'st': return starsInvoice(ctx, Number(a));
     case 'acct': await clearState(ctx.c, ctx.from.id); return account(ctx, me);
@@ -396,4 +430,5 @@ export const BOT_COMMANDS = [
   { command: 'stars', description: '⭐ شحن نقاط بالنجوم' },
   { command: 'orders', description: '📦 طلباتي' },
   { command: 'me', description: '👤 حسابي' },
+  { command: 'top', description: '🏆 المتصدرين' },
 ];
