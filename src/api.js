@@ -5,6 +5,7 @@ import { checkMember } from './tg.js';
 import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
 import { handleFund, openCampaigns } from './fund.js';
+import { bonusState, checkBonus, earnedPoints, leaderboard, levelOf } from './rank.js';
 
 const DAY = 24 * 3600 * 1000;
 export const TASK_TYPES = ['subscription', 'folder', 'link'];
@@ -59,9 +60,12 @@ export async function handleApi(x, path, body, auth) {
       const { user, admin, gate } = await enter(x, auth, s);
       if (gate) return { gate };
       await qualifyReferral(env, c, user).catch(() => {});
-      const [refs, tasks] = await Promise.all([
+      const [refs, tasks, earned, bonus, orders] = await Promise.all([
         c.referrals.countDocuments({ referrerTelegramId: user.telegramId, status: 'qualified' }),
         c.usertasks.countDocuments({ telegramId: user.telegramId, isRevoked: { $ne: true } }),
+        earnedPoints(c, user),
+        bonusState(c, user, s),
+        c.orders.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(2).toArray(),
       ]);
       return {
         gate: null,
@@ -71,6 +75,10 @@ export async function handleApi(x, path, body, auth) {
         daily: dailyState(user, s),
         refLink: refLink(env, user),
         newsChannel: s.news_channel || null,
+        level: levelOf(s, earned),
+        bonus,
+        leaderboard: s.lb_enabled === '1',
+        orders: orders.map((o) => ({ service: o.serviceName, quantity: o.quantity, status: o.status, remains: o.remains ?? null, at: ms(o.createdAt) })),
       };
     }
 
@@ -115,7 +123,7 @@ export async function handleApi(x, path, body, auth) {
       const done = new Set(mine.filter((u) => !u.isRevoked).map((u) => String(u.task)));
       const list = tasks.map((t) => ({ ...taskView(t), done: done.has(String(t._id)) })).sort((a, b) => a.done - b.done);
       const fund = s.fund_enabled === '1' ? await openCampaigns(c, user, 15) : [];
-      return { tasks: list, fund, linkWait: Number(s.link_task_wait) || 10 };
+      return { tasks: list, fund, linkWait: Number(s.link_task_wait) || 10, bonus: await bonusState(c, user, s) };
     }
 
     case 'tasks/start': {
@@ -157,7 +165,7 @@ export async function handleApi(x, path, body, auth) {
       }
       if (!ok) throw new ApiError('أخذت نقاط هاي المهمة من قبل', 409, 'ALREADY');
       await addPoints(c, user.telegramId, reward, `مهمة: ${task.title}`);
-      return { ok: true, reward };
+      return { ok: true, reward, bonus: await checkBonus(c, user, s).catch(() => null) };
     }
 
     case 'referrals': {
@@ -193,7 +201,14 @@ export async function handleApi(x, path, body, auth) {
     case 'fund/cancel':
     case 'fund/join': {
       const { user, s } = await requireUser(x, auth);
-      return handleFund(x, path, body, user, s);
+      const r = await handleFund(x, path, body, user, s);
+      if (path === 'fund/join') r.bonus = await checkBonus(c, user, s).catch(() => null);
+      return r;
+    }
+
+    case 'top': {
+      const { user, s } = await requireUser(x, auth);
+      return leaderboard(c, s, String(body.board || 'refs'), user.telegramId);
     }
 
     case 'stars/invoice': {

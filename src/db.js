@@ -22,6 +22,7 @@ export function cols(db) {
     campaigns: db.collection('mfcampaigns'),
     joins: db.collection('mfjoins'),
     chatState: db.collection('mfchatstate'),
+    lbweeks: db.collection('mflbweeks'),
   };
 }
 
@@ -42,6 +43,11 @@ export async function ensureIndexes(c) {
     c.joins.createIndex({ telegramId: 1, chatId: 1 }),
     c.campaigns.createIndex({ status: 1, createdAt: 1 }),
     c.chatState.createIndex({ telegramId: 1 }, { unique: true }),
+    // Weekly leaderboard: count by date quickly.
+    c.referrals.createIndex({ qualifiedAt: 1 }),
+    c.usertasks.createIndex({ claimedAt: 1 }),
+    c.joins.createIndex({ createdAt: 1 }),
+    c.orders.createIndex({ createdAt: 1 }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -64,6 +70,16 @@ export const DEFAULT_SETTINGS = {
   fund_reward: '0.5',         // points the member earns for joining (the 0.2 left is the bot's fee)
   fund_min: '10',
   fund_max: '5000',
+  // Levels by points earned: name:points, comma separated.
+  levels: 'برونزي:0,فضي:50,ذهبي:200,ماسي:1000',
+  // Weekly leaderboard prizes (1st,2nd,3rd…). Empty or 0 = no prize for that board.
+  lb_enabled: '1',
+  lb_refs_prizes: '10,5,3',
+  lb_tasks_prizes: '5,3,2',
+  lb_spend_prizes: '',
+  // Daily bonus: finish this many tasks/channels in a day → extra points. 0 turns it off.
+  bonus_tasks: '10',
+  bonus_reward: '1',
 };
 
 // The recommended points system (one tap in admin). See README for the reasoning.
@@ -154,7 +170,9 @@ export function oid(id) {
 export async function addPoints(c, telegramId, amount, reason, { floorZero = false } = {}) {
   const amt = round3(amount);
   if (!amt) return;
-  await c.users.updateOne({ telegramId }, { $inc: { spinPoints: amt }, $set: { updatedAt: new Date() } });
+  // mfEarned (for levels) counts what was earned; refunds of spent points don't count.
+  const earned = amt > 0 && String(reason || '').startsWith('استرجاع') ? 0 : amt;
+  await c.users.updateOne({ telegramId }, { $inc: { spinPoints: amt, mfEarned: earned }, $set: { updatedAt: new Date() } });
   if (floorZero && amt < 0) await c.users.updateOne({ telegramId, spinPoints: { $lt: 0 } }, { $set: { spinPoints: 0 } });
   await c.ledger.insertOne({ telegramId, amount: amt, reason, createdAt: new Date() });
 }

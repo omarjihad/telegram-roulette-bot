@@ -67,20 +67,40 @@ export function orderCost(service, quantity) {
   return Math.max(0.001, round3((quantity / 1000) * service.pointsPer1000));
 }
 
+// Orders per service over the last 14 days, cached 10 minutes (for the "most ordered" badge).
+let popularCache = { at: 0, map: new Map() };
+async function popularServices(c) {
+  if (Date.now() - popularCache.at < 600_000) return popularCache.map;
+  const rows = await c.orders.aggregate([
+    { $match: { createdAt: { $gte: new Date(Date.now() - 14 * 24 * 3600 * 1000) }, status: { $ne: 'failed' } } },
+    { $group: { _id: '$serviceId', n: { $sum: 1 } } },
+  ]).toArray().catch(() => []);
+  popularCache = { at: Date.now(), map: new Map(rows.map((r) => [String(r._id), r.n])) };
+  return popularCache.map;
+}
+
 // ---------- member side
 export async function handleStore(x, path, body, user, s) {
   const { env, c } = x;
   switch (path) {
     case 'store': {
-      const [services, orders] = await Promise.all([
+      const [services, orders, popular] = await Promise.all([
         c.services.find({ active: true }).sort({ sort: 1, createdAt: 1 }).toArray(),
         c.orders.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(20).toArray(),
+        popularServices(c),
       ]);
+      // One badge per category: the most ordered service, and quick ones by their panel name.
+      const best = new Map();
+      for (const v of services) {
+        const n = popular.get(String(v._id)) || 0;
+        if (n > 0 && n > (best.get(v.category)?.n || 0)) best.set(v.category, { id: String(v._id), n });
+      }
+      const badge = (v) => (best.get(v.category)?.id === String(v._id) ? 'popular' : FAST.test(String(v.providerName || v.name)) ? 'fast' : null);
       return {
         open: s.store_enabled === '1',
         points: round3(user.spinPoints),
         categories: CATEGORIES.filter((k) => services.some((v) => v.category === k)),
-        services: services.map(serviceView),
+        services: services.map((v) => ({ ...serviceView(v), badge: badge(v) })),
         orders: orders.map(orderView),
         dailyLimit: Number(s.store_daily_limit) || 0,
         stars: { enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1 },
