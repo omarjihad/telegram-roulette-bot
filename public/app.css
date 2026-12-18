@@ -125,6 +125,14 @@ button, input, select, textarea { font: inherit; }
 .task-main strong { display: block; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reward { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: rgba(243,198,35,.13); color: var(--accent-glow); font-size: 12px; font-weight: 900; }
 .task-btns { display: flex; gap: 6px; flex: none; }
+/* التمويل: one channel at a time */
+.fund-one { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 16px 18px; border-radius: 20px; text-align: center; background: linear-gradient(160deg, rgba(36,50,74,.96), rgba(24,34,54,.96)); border: 1px solid rgba(255,255,255,.1); box-shadow: var(--shadow); }
+.fund-photo { position: relative; width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; font-size: 52px; background: rgba(38,198,218,.15); border: 3px solid rgba(243,198,35,.55); box-shadow: 0 0 0 6px rgba(243,198,35,.08); overflow: hidden; }
+.fund-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fund-title { font-size: 18px; font-weight: 900; line-height: 1.5; word-break: break-word; }
+.fund-one .reward { font-size: 14px; padding: 3px 14px; margin: 0; }
+.fund-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 6px; }
+.fund-skip { background: none; border: none; color: var(--text-dim); font-size: 13px; font-weight: 700; padding: 4px 8px; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
 .ok-mark { color: var(--success); font-weight: 900; font-size: 13px; }
 
 /* referrals */
