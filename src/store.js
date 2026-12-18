@@ -3,7 +3,7 @@
 import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3, setSettings } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
-import { notifyOwner, who } from './notify.js';
+import { notifyOwner, sendStaff, who } from './notify.js';
 import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from './links.js';
 
 export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
@@ -232,12 +232,12 @@ async function placeOrder(env, c, service, link, quantity, s) {
 
 // Tells the owner once an hour per panel that its balance ran out (and where orders go now).
 async function warnOwner(env, c, n, next) {
-  if (!env.OWNER_ID || Date.now() - (warned.get(n) || 0) < 3600_000) return;
+  if (Date.now() - (warned.get(n) || 0) < 3600_000) return;
   warned.set(n, Date.now());
   const msg = `⚠️ رصيد لوحة الرشق <b>${escapeHtml(panelName(env, n))}</b> خلص!\n` + (next
     ? `الطلبات هسه تروح تلقائياً لـ <b>${escapeHtml(panelName(env, next))}</b>. اشحنها وترجع الطلبات إلها لحالها.`
     : 'ماكو لوحة ثانية بيها رصيد، فالطلبات واكفة. اشحنها حتى ترجع تشتغل.');
-  await sendMessage(env, c, Number(env.OWNER_ID), msg).catch(() => {});
+  await sendStaff(env, c, msg);
 }
 
 // Groups the panel's Telegram services into the kinds the store sells, cheapest first.

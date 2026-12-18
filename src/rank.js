@@ -2,6 +2,7 @@
 // Every number here comes from the settings, so the owner can change it from الإدارة.
 import { addPoints, baghdadDay, displayName, round3 } from './db.js';
 import { escapeHtml, sendMessage, userPhotoUrl } from './tg.js';
+import { sendStaff } from './notify.js';
 
 const H = 3600 * 1000;
 const BAGHDAD = 3 * H;
@@ -188,8 +189,8 @@ export async function payWeeklyPrizes(env, c, s) {
       await sendMessage(env, c, r.id, `🏆 <b>مبروك!</b>\nطلعت <b>المركز ${i + 1}</b> بمتصدرين ${BOARDS[board].title} هالأسبوع (${r.n} ${BOARDS[board].unit}).\n➕ انضافت لك <b>${p}</b> نقطة 🎉`);
     }
     await c.lbweeks.updateOne({ _id: id }, { $set: { winners } });
-    if (winners.length && env.OWNER_ID) {
-      await sendMessage(env, c, Number(env.OWNER_ID), `🏆 انوزعت جوائز ${BOARDS[board].title}:\n` + winners.map((w) => `${w.rank}. ${escapeHtml(w.name)} · ${w.prize} نقطة`).join('\n'));
+    if (winners.length) {
+      await sendStaff(env, c, `🏆 انوزعت جوائز ${BOARDS[board].title}:\n` + winners.map((w) => `${w.rank}. ${escapeHtml(w.name)} · ${w.prize} نقطة`).join('\n'));
     }
   }
   paidKey = prev.key;
