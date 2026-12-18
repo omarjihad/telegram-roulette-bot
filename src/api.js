@@ -1,7 +1,7 @@
 // Mini App API for members. Every call is signed with Telegram initData.
 import { addPoints, displayName, getSettings, isAdmin, ms, now, oid, round3, upsertUser } from './db.js';
 import { chatUrl, missingForcedChats, newCaptcha, parseRefToken, qualifyReferral, refLink, registerReferral } from './logic.js';
-import { checkMember } from './tg.js';
+import { checkMember, userPhotoUrl } from './tg.js';
 import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
 import { handleFund, openCampaigns } from './fund.js';
@@ -78,6 +78,7 @@ export async function handleApi(x, path, body, auth) {
         level: levelOf(s, earned),
         bonus,
         leaderboard: s.lb_enabled === '1',
+        theme: s.theme || 'gold',
         orders: orders.map((o) => ({ service: o.serviceName, quantity: o.quantity, status: o.status, remains: o.remains ?? null, at: ms(o.createdAt) })),
       };
     }
@@ -208,7 +209,9 @@ export async function handleApi(x, path, body, auth) {
 
     case 'top': {
       const { user, s } = await requireUser(x, auth);
-      return leaderboard(c, s, String(body.board || 'refs'), user.telegramId);
+      const r = await leaderboard(c, s, String(body.board || 'refs'), user.telegramId, env);
+      r.myPhoto = user.photoUrl || (await userPhotoUrl(env, user.telegramId));
+      return r;
     }
 
     case 'stars/invoice': {

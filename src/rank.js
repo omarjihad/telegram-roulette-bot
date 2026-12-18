@@ -1,7 +1,7 @@
 // Levels, the weekly leaderboard (with prizes) and the daily tasks bonus.
 // Every number here comes from the settings, so the owner can change it from الإدارة.
 import { addPoints, baghdadDay, displayName, round3 } from './db.js';
-import { escapeHtml, sendMessage } from './tg.js';
+import { escapeHtml, sendMessage, userPhotoUrl } from './tg.js';
 
 const H = 3600 * 1000;
 const BAGHDAD = 3 * H;
@@ -128,7 +128,7 @@ async function ranking(c, board, week, { fresh = false } = {}) {
   return list;
 }
 
-export async function leaderboard(c, s, board, userId) {
+export async function leaderboard(c, s, board, userId, env = {}) {
   if (!BOARDS[board]) board = 'refs';
   const week = weekRange();
   const list = await ranking(c, board, week);
@@ -142,10 +142,14 @@ export async function leaderboard(c, s, board, userId) {
     enabled: s.lb_enabled === '1',
     endsAt: week.end.getTime(),
     prizes: prizesOf(s, board),
-    top: top.map((r, i) => {
+    top: await Promise.all(top.map(async (r, i) => {
       const u = byId.get(r.id);
-      return { rank: i + 1, name: displayName(u), first: (u && (u.firstName || u.username)) || '؟', n: r.n, me: r.id === userId };
-    }),
+      return {
+        rank: i + 1, id: r.id, name: displayName(u), first: (u && (u.firstName || u.username)) || '؟', n: r.n, me: r.id === userId,
+        username: (u && u.username) || null,
+        photo: (u && u.photoUrl) || (env.BOT_TOKEN ? await userPhotoUrl(env, r.id) : null),
+      };
+    })),
     me: mine >= 0 ? { rank: mine + 1, n: list[mine].n } : { rank: null, n: 0 },
     lastWinners: last ? last.winners : [],
   };

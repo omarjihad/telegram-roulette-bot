@@ -80,6 +80,8 @@ export const DEFAULT_SETTINGS = {
   // Daily bonus: finish this many tasks/channels in a day → extra points. 0 turns it off.
   bonus_tasks: '10',
   bonus_reward: '1',
+  // Mini App colors: gold, violet, ocean, emerald.
+  theme: 'gold',
 };
 
 // The recommended points system (one tap in admin). See README for the reasoning.
