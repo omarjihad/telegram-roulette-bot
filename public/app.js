@@ -282,7 +282,7 @@
     try { d = await api('fund'); } catch (e) { return render(`${backBtn()}<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'tasks' || collectSub !== 'fund') return;
     render(`${backBtn()}<h1 class="page-title">📈 قنوات ممولة</h1><p class="page-sub">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(d.cfg.reward)} نقطة. إذا طلعت تنخصم.</p>
-      ${d.open.length ? joinRows(d.open) : '<div class="empty"><b>📭</b>ماكو قنوات هسه، ارجع بعد شوية</div>'}`);
+      ${fundOne(d.open)}`);
     bindJoins(d.open, pageFundEarn);
   }
 
@@ -504,7 +504,23 @@
       <div class="task-main"><strong>${esc(k.title)}</strong><span class="reward">+${fmt(k.reward)} نقطة</span></div>
       <div class="task-btns"><button class="btn btn-secondary btn-sm" data-fopen="${k.id}">اشترك</button><button class="btn btn-primary btn-sm" data-fjoin="${k.id}">تحقق</button></div></div>`).join('');
   }
+  // One channel at a time: picture, then تحقق on the right and اشترك on the left. After a join the next one shows.
+  const fundSkipped = new Set();
+  function fundOne(list) {
+    if (!list.length) return '<div class="empty"><b>📭</b>ماكو قنوات هسه، ارجع بعد شوية</div>';
+    let k = list.find((x) => !fundSkipped.has(x.id));
+    if (!k) { fundSkipped.clear(); k = list[0]; }
+    return `<section class="fund-one page-enter" data-fk="${k.id}">
+      <div class="fund-photo"><span>📢</span>${k.photo ? `<img src="${esc(k.photo)}" alt="">` : ''}</div>
+      <strong class="fund-title"><bdi>${esc(k.title)}</bdi></strong>
+      <span class="reward">+${fmt(k.reward)} نقطة</span>
+      <div class="fund-btns"><button class="btn btn-primary" data-fjoin="${k.id}">✅ تحقق</button><button class="btn btn-secondary" data-fopen="${k.id}">📢 اشترك</button></div>
+      ${list.length > 1 ? `<button class="fund-skip" data-fskip="${k.id}">تخطي هاي القناة ←</button><small class="muted">باقي ${fmt(list.length)} قناة</small>` : ''}
+    </section>`;
+  }
   function bindJoins(list, after) {
+    $page.querySelectorAll('.fund-photo img').forEach((img) => img.addEventListener('error', () => img.remove()));
+    $page.querySelectorAll('[data-fskip]').forEach((b) => (b.onclick = () => { haptic(); fundSkipped.add(b.dataset.fskip); after(); }));
     const byId = Object.fromEntries(list.map((k) => [k.id, k]));
     $page.querySelectorAll('[data-fopen]').forEach((b) => (b.onclick = () => { haptic(); openLink(byId[b.dataset.fopen].url); }));
     $page.querySelectorAll('[data-fjoin]').forEach((b) => (b.onclick = async () => {
@@ -529,7 +545,7 @@
     if (!cfg.enabled) return render(head + '<div class="card">⛔ التمويل متوقف حالياً.</div>');
     if (fundTab === 'earn') {
       render(head + `<p class="muted" style="margin:0">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(cfg.reward)} نقطة. إذا طلعت من القناة تنخصم.</p>
-        ${d.open.length ? joinRows(d.open) : '<div class="empty"><b>📭</b>ماكو قنوات هسه، ارجع بعد شوية</div>'}`);
+        ${fundOne(d.open)}`);
       bindJoins(d.open, pageFund);
     } else {
       const bot = d.botUsername ? '@' + String(d.botUsername).replace(/^@/, '') : 'البوت';

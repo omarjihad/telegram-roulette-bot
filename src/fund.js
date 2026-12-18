@@ -25,7 +25,7 @@ export async function openCampaigns(c, user, limit = 30) {
   const list = await c.campaigns
     .find({ status: 'active', ownerId: { $ne: user.telegramId }, _id: { $nin: skip }, remaining: { $gt: 0 } })
     .sort({ createdAt: 1 }).limit(limit).toArray();
-  return list.map((k) => ({ id: String(k._id), title: k.title, url: k.url, reward: k.rewardPerJoin }));
+  return list.map((k) => ({ id: String(k._id), title: k.title, url: k.url, reward: k.rewardPerJoin, photo: '/photo/' + encodeURIComponent(k.chatId) }));
 }
 
 export async function handleFund(x, path, body, user, s) {

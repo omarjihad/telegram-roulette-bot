@@ -115,3 +115,28 @@ export async function verifyInitData(env, initData, maxAgeSec = 7 * 24 * 3600) {
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
+
+/**
+ * GET /photo/<chatId>: a channel's picture, fetched through the bot so the token never reaches the browser.
+ * Only channel / supergroup ids (-100…) are served, and each picture is cached for 6 hours.
+ */
+export async function chatPhoto(env, request, ctx) {
+  const id = decodeURIComponent(new URL(request.url).pathname.slice('/photo/'.length));
+  if (!/^-100\d{5,}$/.test(id)) return new Response('not found', { status: 404 });
+  const cache = caches.default;
+  const key = new Request(new URL('/photo/' + id, request.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const none = () => new Response('no photo', { status: 404, headers: { 'cache-control': 'public, max-age=3600' } });
+  const chat = await tg(env, 'getChat', { chat_id: id });
+  const fileId = chat.ok && chat.result.photo && (chat.result.photo.big_file_id || chat.result.photo.small_file_id);
+  if (!fileId) return none();
+  const file = await tg(env, 'getFile', { file_id: fileId });
+  if (!file.ok || !file.result.file_path) return none();
+  const base = env.TG_API_BASE || 'https://api.telegram.org';
+  const img = await fetch(`${base}/file/bot${env.BOT_TOKEN}/${file.result.file_path}`).catch(() => null);
+  if (!img || !img.ok) return none();
+  const res = new Response(img.body, { headers: { 'content-type': img.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=21600' } });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}

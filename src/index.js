@@ -5,6 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { MongoClient } from 'mongodb';
 import { handle } from './app.js';
 import { webhookSecret } from './bot.js';
+import { chatPhoto } from './tg.js';
 
 export class MongoApp extends DurableObject {
   constructor(ctx, env) {
@@ -50,6 +51,7 @@ export default {
       ctx.waitUntil(app(env).fetch(forward).catch((e) => console.error('tg', e)));
       return new Response('ok');
     }
+    if (path.startsWith('/photo/') && request.method === 'GET') return chatPhoto(env, request, ctx);
     if (path.startsWith('/api/') || path === '/setup') return app(env).fetch(request);
     return env.ASSETS.fetch(request);
   },
