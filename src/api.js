@@ -78,6 +78,7 @@ export async function handleApi(x, path, body, auth) {
         level: levelOf(s, earned),
         bonus,
         leaderboard: s.lb_enabled === '1',
+        theme: s.theme || 'gold',
         orders: orders.map((o) => ({ service: o.serviceName, quantity: o.quantity, status: o.status, remains: o.remains ?? null, at: ms(o.createdAt) })),
       };
     }

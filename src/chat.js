@@ -4,8 +4,16 @@ import { ApiError, handleApi } from './api.js';
 import { escapeHtml, tg } from './tg.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
-const btn = (text, data) => ({ text, callback_data: data });
-const url = (text, u) => ({ text, url: u });
+// Button colors (Telegram's "style": success = green, primary = blue, danger = red). Older apps just show them plain.
+const STYLE = [
+  [/^(✅|🎁 استلم|⭐ ادفع|🚀|📤)/, 'success'],
+  [/^(❌|⛔|🗑)/, 'danger'],
+  [/^(💰 تجميع|⚡ الرشق|⚡ طلب|📈 التمويل|📈 قنوات|📈 تمويل|📈 موّل|💰 اشترك|🎯 المهام|🔥 الدخول|📢 اشترك|🔗 افتح|📁 أضف|⭐ شحن|🏆|📱)/, 'primary'],
+];
+const styleOf = (text) => (STYLE.find(([re]) => re.test(text)) || [])[1];
+const withStyle = (b) => { const st = styleOf(b.text); return st ? { ...b, style: st } : b; };
+const btn = (text, data) => withStyle({ text, callback_data: data });
+const url = (text, u) => withStyle({ text, url: u });
 const back = (to = 'home', text = '🔙 رجوع') => [btn(text, to)];
 const ORDER = { pending: '⏳ بالانتظار', processing: '⏳ قيد التنفيذ', completed: '✅ اكتمل', partial: '⚠️ جزئي', canceled: '❌ ملغي', failed: '❌ فشل' };
 const FUND = { active: '⏳ شغال', completed: '✅ اكتمل', canceled: '⛔ ملغي' };
@@ -84,7 +92,7 @@ async function home(ctx, me) {
     [btn('👤 حسابي', 'acct'), btn('📦 طلباتي', 'orders')],
   ];
   if (me.leaderboard) rows.push([btn('🏆 المتصدرين', 'top:refs')]);
-  if (ctx.appUrl) rows.push([{ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } }]);
+  if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
   await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}\n\nاختار من الأزرار 👇`, rows);
 }
 
