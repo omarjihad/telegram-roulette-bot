@@ -2,13 +2,14 @@
 // Mini App (handleApi), so rules, prices and checks are identical in both.
 import { ApiError, handleApi } from './api.js';
 import { escapeHtml, tg } from './tg.js';
+import { periodStats, range, statsText } from './notify.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 // Button colors (Telegram's "style": success = green, primary = blue, danger = red). Older apps just show them plain.
 const STYLE = [
   [/^(✅|🎁 استلم|⭐ ادفع|🚀|📤)/, 'success'],
   [/^(❌|⛔|🗑)/, 'danger'],
-  [/^(💰 تجميع|⚡ الرشق|⚡ طلب|📈 التمويل|📈 قنوات|📈 تمويل|📈 موّل|💰 اشترك|🎯 المهام|🔥 الدخول|📢 اشترك|🔗 افتح|📁 أضف|⭐ شحن|🏆|📱)/, 'primary'],
+  [/^(💰 تجميع|⚡ الرشق|⚡ طلب|📈 التمويل|📈 قنوات|📈 تمويل|📈 موّل|💰 اشترك|🎯 المهام|🔥 الدخول|📢 اشترك|🔗 افتح|📁 أضف|⭐ شحن|🏆|📱|💬)/, 'primary'],
 ];
 const styleOf = (text) => (STYLE.find(([re]) => re.test(text)) || [])[1];
 const withStyle = (b) => { const st = styleOf(b.text); return st ? { ...b, style: st } : b; };
@@ -93,7 +94,20 @@ async function home(ctx, me) {
   ];
   if (me.leaderboard) rows.push([btn('🏆 المتصدرين', 'top:refs')]);
   if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
+  const last = [];
+  if (me.support) last.push(url('💬 الدعم', `https://t.me/${me.support}`));
+  if (me.isAdmin) last.push(btn('📊 الإحصائيات', 'stats:today'));
+  if (last.length) rows.push(last);
   await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}\n\nاختار من الأزرار 👇`, rows);
+}
+
+const STAT_TABS = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['lastweek', 'الأسبوع الماضي'], ['month', 'الشهر'], ['lastmonth', 'الشهر الماضي']];
+async function stats(ctx, me, name) {
+  if (!me.isAdmin) return home(ctx, me);
+  const r = range(STAT_TABS.some(([k]) => k === name) ? name : 'today');
+  const st = await periodStats(ctx.c, r.from, r.to);
+  const tabs = STAT_TABS.map(([k, l]) => btn(k === name ? `• ${l} •` : l, `stats:${k}`));
+  await ctx.show(statsText(r.title, st), [tabs.slice(0, 3), tabs.slice(3), back()]);
 }
 
 async function collect(ctx, me) {
@@ -290,7 +304,7 @@ async function fundMine(ctx) {
 }
 
 // ---------- routing
-const COMMANDS = { '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders', '/ref': 'refs', '/top': 'top:refs' };
+const COMMANDS = { '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders', '/ref': 'refs', '/top': 'top:refs', '/stats': 'stats:today', '/support': 'support' };
 
 async function route(ctx, me, data) {
   const [cmd, a, b] = data.split(':');
@@ -317,6 +331,7 @@ async function route(ctx, me, data) {
     }
     case 'refs': return refs(ctx);
     case 'top': return top(ctx, a || 'refs');
+    case 'stats': return stats(ctx, me, a || 'today');
     case 'stars': return stars(ctx, me);
     case 'st': return starsInvoice(ctx, Number(a));
     case 'acct': await clearState(ctx.c, ctx.from.id); return account(ctx, me);
@@ -356,6 +371,9 @@ async function route(ctx, me, data) {
       await ctx.toast(`↩️ رجعتلك ${fmt(r.refund)} نقطة`, true);
       return fundMine(ctx);
     }
+    case 'support':
+      if (!me.support) return home(ctx, me);
+      return ctx.show(`💬 <b>الدعم</b>\n\nعندك سؤال أو مشكلة؟ راسلنا على @${escapeHtml(me.support)}`, [[url('💬 راسل الدعم', `https://t.me/${me.support}`)], back()]);
     default: return home(ctx, me);
   }
 }
@@ -439,4 +457,5 @@ export const BOT_COMMANDS = [
   { command: 'orders', description: '📦 طلباتي' },
   { command: 'me', description: '👤 حسابي' },
   { command: 'top', description: '🏆 المتصدرين' },
+  { command: 'support', description: '💬 الدعم' },
 ];

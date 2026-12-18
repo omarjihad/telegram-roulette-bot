@@ -45,6 +45,11 @@ export async function ensureIndexes(c) {
     c.chatState.createIndex({ telegramId: 1 }, { unique: true }),
     // Weekly leaderboard: count by date quickly.
     c.referrals.createIndex({ qualifiedAt: 1 }),
+    c.users.createIndex({ createdAt: 1 }),
+    c.users.createIndex({ lastSeenAt: 1 }),
+    c.campaigns.createIndex({ createdAt: 1 }),
+    c.payments.createIndex({ createdAt: 1 }),
+    c.ledger.createIndex({ createdAt: 1 }),
     c.usertasks.createIndex({ claimedAt: 1 }),
     c.joins.createIndex({ createdAt: 1 }),
     c.orders.createIndex({ createdAt: 1 }),
@@ -66,7 +71,17 @@ export const DEFAULT_SETTINGS = {
   stars_min: '1',
   price_multiplier: '600',
   panel_main: '',             // the SMM panel orders go to first (1, 2 or 3); empty = panel 1
-  services_synced: '',        // last day the services were refreshed from the panels (cron)    // auto price: points per 1000 = panel cost in $ × this
+  services_synced: '',
+  // Support account (username without @); a 💬 الدعم button opens it. Empty hides the button.
+  support_user: 'O1916',
+  // Messages to the owner ('1' on, '0' off) and the daily/weekly/monthly report.
+  notify_users: '1',
+  notify_refs: '1',
+  notify_orders: '1',
+  notify_fund: '1',
+  notify_stars: '1',
+  notify_reports: '1',
+  report_day: '',        // last day the services were refreshed from the panels (cron)    // auto price: points per 1000 = panel cost in $ × this
   fund_enabled: '1',
   fund_price: '0.7',          // التمويل: points per real member the channel owner pays
   fund_reward: '0.5',         // points the member earns for joining (the 0.2 left is the bot's fee)

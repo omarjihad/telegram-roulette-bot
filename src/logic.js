@@ -1,6 +1,7 @@
 // Rules shared by the bot and the Mini App: invites, forced subscription, captcha, leave events.
 import { addPoints, displayName, getSettings, now, round3 } from './db.js';
 import { checkMember, escapeHtml, sendMessage } from './tg.js';
+import { newUserText, notifyOwner, who } from './notify.js';
 
 export function parseRefToken(startParam) {
   const m = String(startParam || '').match(/^ref_([A-Za-z0-9_-]{4,40})$/);
@@ -17,12 +18,27 @@ export function refLink(env, user) {
     : `https://t.me/${bot}?start=${payload}`;
 }
 
-/** Only brand-new users can be invited, and only once. */
+/**
+ * A brand-new member (first /start or first time opening the app): registers the invite if any,
+ * tells the inviter it's waiting for the forced subscription, and tells the owner.
+ */
+export async function onNewUser(env, c, user, token) {
+  const referrer = await registerReferral(c, user, token, true);
+  if (referrer) {
+    await sendMessage(env, c, referrer.telegramId,
+      `⏳ <b>${escapeHtml(displayName(user))}</b> دخل البوت من رابطك!
+تنحسبلك الدعوة أول ما يشترك بالقنوات الإجبارية.`).catch(() => {});
+  }
+  const total = await c.users.estimatedDocumentCount().catch(() => 0);
+  await notifyOwner(env, c, 'users', newUserText(user, referrer, total));
+}
+
+/** Only brand-new users can be invited, and only once. Returns the inviter, or null. */
 export async function registerReferral(c, invitee, token, isNew) {
-  if (!isNew || !token) return 'skip';
+  if (!isNew || !token) return null;
   const referrer = await c.users.findOne({ generalReferralToken: token });
-  if (!referrer || referrer.telegramId === invitee.telegramId) return 'skip';
-  if (await c.referrals.findOne({ inviteeTelegramId: invitee.telegramId })) return 'skip';
+  if (!referrer || referrer.telegramId === invitee.telegramId) return null;
+  if (await c.referrals.findOne({ inviteeTelegramId: invitee.telegramId })) return null;
   const t = new Date();
   try {
     await c.referrals.insertOne({
@@ -32,9 +48,9 @@ export async function registerReferral(c, invitee, token, isNew) {
       forcedSubOkAt: null, captchaOkAt: null, qualifiedAt: null, creditedTaskId: null, revokedReason: null, revokedAt: null,
       createdAt: t, updatedAt: t,
     });
-  } catch { return 'skip'; } // unique invitee
+  } catch { return null; } // unique invitee
   await c.users.updateOne({ _id: invitee._id }, { $set: { referredBy: referrer._id } });
-  return 'registered';
+  return referrer;
 }
 
 /** Called once the invitee passed the captcha and joined the forced chats. */
@@ -54,7 +70,10 @@ export async function qualifyReferral(env, c, invitee) {
     await addPoints(c, ref.referrerTelegramId, reward, `دعوة ${displayName(invitee)}`);
   }
   await sendMessage(env, c, ref.referrerTelegramId,
-    `🎉 صديقك <b>${escapeHtml(displayName(invitee))}</b> دخل عن طريق رابطك!` + (reward > 0 ? `\n➕ انضافت لك <b>${reward}</b> نقطة.` : ''));
+    `🎉 صديقك <b>${escapeHtml(displayName(invitee))}</b> اشترك بالقنوات وانحسبت دعوته!` + (reward > 0 ? `\n➕ انضافت لك <b>${reward}</b> نقطة.` : ''));
+  const referrer = await c.users.findOne({ telegramId: ref.referrerTelegramId });
+  const n = await c.referrals.countDocuments({ referrerTelegramId: ref.referrerTelegramId, status: 'qualified' });
+  await notifyOwner(env, c, 'refs', `✅ <b>انحسبت دعوة</b> (اشترك بالاشتراك الإجباري)\n\n👤 ${who(invitee)}\n👥 الداعي: ${who(referrer)}\n🔢 دعواته المحسوبة: <b>${n}</b>${reward > 0 ? ` · أخذ ${reward} نقطة` : ''}`);
 }
 
 /** Invitee blocked the bot: the invite stops counting and its reward is taken back. */

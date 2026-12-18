@@ -2,6 +2,7 @@
 import { addPoints, getSettings, round3 } from './db.js';
 import { ApiError } from './api.js';
 import { sendMessage, tg } from './tg.js';
+import { notifyOwner, who } from './notify.js';
 
 const parsePayload = (p) => {
   const m = String(p || '').match(/^stars:(\d+):(\d+):[A-Za-z0-9]+$/);
@@ -58,6 +59,7 @@ export async function onPaid({ env, c }, msg) {
   } catch { return; } // already credited
   await addPoints(c, msg.from.id, points, `شحن ${pay.total_amount} ⭐`);
   await sendMessage(env, c, msg.chat.id, `✅ وصلت ${pay.total_amount} ⭐ وانضافت <b>${points}</b> نقطة لرصيدك. شكراً لدعمك 💛`);
+  await notifyOwner(env, c, 'stars', `⭐ <b>شحن نجوم</b>\n\n👤 ${who(msg.from)}\n⭐ ${pay.total_amount} نجمة ← ${points} نقطة`);
 }
 
 /**

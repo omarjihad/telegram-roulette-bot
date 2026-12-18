@@ -226,6 +226,7 @@
         </div>
         <div class="top-acts">
           <button class="icon-btn" id="snd" aria-label="الأصوات">${sfx.on ? '🔊' : '🔇'}</button>
+          ${me.support ? '<button class="icon-btn" id="support" aria-label="الدعم">💬</button>' : ''}
           ${me.newsChannel ? '<button class="icon-btn" id="news" aria-label="قناتنا">📢</button>' : ''}
           ${me.isAdmin ? '<button class="icon-btn" data-go="admin" aria-label="الإدارة">⚙️</button>' : ''}
         </div>
@@ -270,6 +271,8 @@
     document.getElementById('buyStars').onclick = () => { haptic(); openStarsNext = true; go('store'); };
     const news = document.getElementById('news');
     if (news) news.onclick = () => openLink('https://t.me/' + me.newsChannel.replace(/^@/, ''));
+    const sup = document.getElementById('support');
+    if (sup) sup.onclick = () => { haptic(); openLink('https://t.me/' + me.support); };
     document.getElementById('snd').onclick = (e) => { const on = sfx.toggle(); e.currentTarget.textContent = on ? '🔊' : '🔇'; toast(on ? '🔊 الأصوات شغالة' : '🔇 الأصوات مطفية'); };
     const cb = document.getElementById('claimDaily');
     if (cb) cb.onclick = async () => {
@@ -824,6 +827,11 @@
         <div class="num"><strong>${stats.blocked || 0}</strong><span>حاظرين</span></div>
         <div class="num"><strong>⭐ ${fmt(stats.stars || 0)}</strong><span>نجوم مبيوعة</span></div>
       </div>
+      <section class="card stat-card">
+        <div class="seg" id="statSeg">${[['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['month', 'الشهر']].map(([k, l], i) => `<button data-range="${k}" class="${i ? '' : 'on'}">${l}</button>`).join('')}</div>
+        <div class="seg seg-sm" id="statSeg2">${[['lastweek', 'الأسبوع الماضي'], ['lastmonth', 'الشهر الماضي']].map(([k, l]) => `<button data-range="${k}">${l}</button>`).join('')}</div>
+        <div id="statBox" class="stat-grid"><p class="muted">⏳</p></div>
+      </section>
       ${owner ? `<details class="card"><summary>⚖️ نظام النقاط المقترح</summary><div class="inner">
         <p class="muted" style="line-height:1.9">نظام يخلي رصيد اللوحة يطول ويربحك:<br>
         • الدخول اليومي: 0.1 → 0.8 (2 نقطة بالأسبوع)<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
@@ -885,8 +893,17 @@
             <label class="field">نقاط المشترك<input name="fund_reward" type="number" step="0.01" value="${esc(s.fund_reward)}"></label>
             <label class="field">أقل / أكثر عدد<input name="fund_min" type="number" value="${esc(s.fund_min)}" style="margin-bottom:4px"><input name="fund_max" type="number" value="${esc(s.fund_max)}"></label>
           </div>
+          <label class="field">💬 يوزر الدعم (بدون @، فارغ = يختفي الزر)<input name="support_user" value="${esc(s.support_user || '')}" dir="ltr" placeholder="O1916"></label>
           <label class="field">🎨 ألوان التطبيق<select name="theme">${[['gold', 'ذهبي'], ['violet', 'بنفسجي'], ['ocean', 'أزرق'], ['emerald', 'زمردي']].map(([k, l]) => `<option value="${k}" ${s.theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
+          <button class="btn btn-primary">💾 حفظ</button>
+        </form>
+      </div></details>
+
+      <details class="card"><summary>🔔 الإشعارات والتقارير</summary><div class="inner">
+        <form id="fNotify" class="inner" style="padding:0">
+          <p class="muted" style="margin:0">توصلك رسالة بالبوت (للمالك) عن كل وحدة شغالة.</p>
+          ${[['notify_users', '🆕 عضو جديد يدخل البوت (ويا الداعي إذا دخل من رابط)'], ['notify_refs', '✅ دعوة انحسبت (بعد الاشتراك الإجباري)'], ['notify_orders', '⚡ طلب رشق'], ['notify_fund', '📈 تمويل جديد'], ['notify_stars', '⭐ شحن نجوم'], ['notify_reports', '📊 تقرير كل يوم، وكل أسبوع (السبت)، وكل شهر']].map(([k, l]) => `<label class="field">${l}<select name="${k}"><option value="1">شغال</option><option value="0" ${s[k] === '0' ? 'selected' : ''}>مطفي</option></select></label>`).join('')}
           <button class="btn btn-primary">💾 حفظ</button>
         </form>
       </div></details>
@@ -1096,6 +1113,15 @@
     form('fFind').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value; busy(e.submitter, async () => { const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
 
     form('fRank').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/settings/set', { settings: vals(e.target) }); toast('💾 انحفظت'); refreshMe(); }); };
+    form('fNotify').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/settings/set', { settings: vals(e.target) }); toast('💾 انحفظت'); }); };
+    const ST = [['users', '👤', 'أعضاء جدد'], ['active', '🟢', 'دخلوا البوت'], ['refs', '👥', 'إحالات محسوبة'], ['tasks', '🎯', 'مهام انسوت'], ['joins', '📈', 'اشتراكات ممولة'], ['orders', '⚡', 'طلبات رشق'], ['ordersPoints', '💸', 'نقاط الرشق'], ['camps', '📢', 'تمويلات جديدة'], ['stars', '⭐', 'نجوم'], ['given', '🎁', 'نقاط ربحوها']];
+    const drawStats = (name) => busy(null, async () => {
+      document.querySelectorAll('#statSeg button, #statSeg2 button').forEach((b) => b.classList.toggle('on', b.dataset.range === name));
+      const r = await api('admin/stats/period', { range: name });
+      form('statBox').innerHTML = ST.map(([k, i, l]) => `<div class="st"><b>${i} ${fmt(r[k])}</b><span>${l}</span></div>`).join('');
+    });
+    document.querySelectorAll('#statSeg button, #statSeg2 button').forEach((b) => (b.onclick = () => { haptic(); drawStats(b.dataset.range); }));
+    drawStats('today');
     form('fSet').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('admin/settings/set', { settings: vals(e.target) }); setTheme(r.settings.theme); toast('💾 انحفظت'); }); };
 
     form('fBc').onsubmit = (e) => {
