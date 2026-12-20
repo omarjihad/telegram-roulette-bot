@@ -27,19 +27,59 @@ export function segmentQuery(seg, now = Date.now()) {
   }
 }
 
-/** "text - https://…" lines (two on a line with |) → inline keyboard rows. */
+const LINK = /^(https?:\/\/\S+|tg:\/\/\S+)$/i;
+/** One button: a link opens it, anything else is text that pops up when the button is pressed. */
+function oneButton(text, value) {
+  text = String(text || '').trim(); value = String(value || '').trim();
+  if (!text || !value) throw new ApiError('كل زر يحتاج اسم ورابط أو محتوى', 422);
+  if (text.length > 40) throw new ApiError(`اسم الزر طويل: "${text.slice(0, 20)}…" (أقصى شي 40 حرف)`, 422);
+  if (/^@\w{4,}$/.test(value)) value = 'https://t.me/' + value.slice(1);
+  if (/^t\.me\//i.test(value)) value = 'https://' + value;
+  if (LINK.test(value)) return { text, url: value };
+  if (value.length > 190) throw new ApiError(`محتوى زر «${text}» طويل (أقصى شي 190 حرف)`, 422);
+  return { text, popup: value };
+}
+
+/**
+ * Buttons from the Mini App ([{text, value, same}] — same = next to the one before) or from the chat
+ * ("name - link or text" lines, two on a line with |) → inline keyboard rows.
+ */
 export function parseButtons(raw) {
   const rows = [];
+  if (Array.isArray(raw)) {
+    for (const b of raw.slice(0, 12)) {
+      if (!b || (!String(b.text || '').trim() && !String(b.value || '').trim())) continue;
+      const btn = oneButton(b.text, b.value);
+      if (b.same && rows.length && rows[rows.length - 1].length < 3) rows[rows.length - 1].push(btn); else rows.push([btn]);
+    }
+    return rows;
+  }
   for (const line of String(raw || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 8)) {
     const row = [];
     for (const part of line.split('|').slice(0, 3)) {
-      const m = part.trim().match(/^(.{1,40}?)\s*[-–—]\s*(https?:\/\/\S+|tg:\/\/\S+)$/);
-      if (!m) throw new ApiError(`زر غلط: "${part.trim()}". اكتبه بالشكل: نص الزر - https://رابط`, 422);
-      row.push({ text: m[1].trim(), url: m[2] });
+      const m = part.trim().match(/^(.{1,40}?)\s+[-–—]\s+(.+)$/s) || part.trim().match(/^(.{1,40}?)\s*[-–—]\s*(https?:\/\/\S+|tg:\/\/\S+)$/);
+      if (!m) throw new ApiError(`زر غلط: "${part.trim()}". اكتبه بالشكل: اسم الزر - الرابط أو المحتوى`, 422);
+      row.push(oneButton(m[1], m[2]));
     }
     rows.push(row);
   }
   return rows;
+}
+
+/** Text buttons get a callback that shows their text; saved once so the callback stays short. */
+export async function prepButtons(c, rows) {
+  const out = [];
+  for (const row of rows || []) {
+    const r2 = [];
+    for (const b of row) {
+      if (b.popup) {
+        const r = await c.bcpops.insertOne({ text: b.popup, createdAt: new Date() });
+        r2.push({ text: b.text, callback_data: 'bp:' + String(r.insertedId) });
+      } else r2.push(b.callback_data ? b : { text: b.text, url: b.url });
+    }
+    out.push(r2);
+  }
+  return out;
 }
 
 export function markup(env, b) {
@@ -51,6 +91,7 @@ export function markup(env, b) {
 
 /** Sends one broadcast message to one chat (also used for the test send). */
 export function sendOne(env, b, chatId) {
+  if (b.forward) return tg(env, 'forwardMessage', { chat_id: chatId, from_chat_id: b.forward.chat, message_id: b.forward.id });
   const kb = markup(env, b);
   if (b.copy) return tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: b.copy.chat, message_id: b.copy.id, ...kb });
   if (b.photo) return tg(env, 'sendPhoto', { chat_id: chatId, photo: b.photo, caption: b.text || '', parse_mode: 'HTML', ...kb });
@@ -59,6 +100,7 @@ export function sendOne(env, b, chatId) {
 
 /** Saves a broadcast: starts at once, or waits for its time. */
 export async function createBroadcast({ c }, b, by) {
+  b = { ...b, buttons: await prepButtons(c, b.buttons) };
   const at = b.scheduleAt ? new Date(b.scheduleAt) : null;
   if (at && !(at.getTime() > Date.now() - 60_000)) throw new ApiError('الوقت لازم يكون بالمستقبل', 422);
   const scheduled = at && at.getTime() > Date.now() + 60_000;
@@ -66,7 +108,7 @@ export async function createBroadcast({ c }, b, by) {
   const seg = SEGMENTS[b.segment] ? b.segment : 'all';
   const total = await c.users.countDocuments(segmentQuery(seg));
   const doc = {
-    text: b.text || '', photo: b.photo || null, copy: b.copy || null, buttons: b.buttons || [], openBtn: b.openBtn !== false, preview: !!b.preview,
+    text: b.text || '', photo: b.photo || null, copy: b.copy || null, forward: b.forward || null, buttons: b.buttons || [], openBtn: b.openBtn !== false, preview: !!b.preview,
     segment: seg, total, scheduleAt: scheduled ? at : null, cursor: 0, sent: 0, failed: 0,
     status: scheduled ? 'scheduled' : 'running', createdBy: by, createdAt: new Date(), startedAt: scheduled ? null : new Date(),
   };
@@ -102,6 +144,6 @@ export async function runBroadcast({ env, c }) {
 
 export const broadcastView = (b) => ({
   id: String(b._id), status: b.status, sent: b.sent, failed: b.failed, total: b.total || null, segment: b.segment || 'all',
-  kind: b.copy ? 'copy' : b.photo ? 'photo' : 'text', text: String(b.text || '').slice(0, 80),
+  kind: b.forward ? 'forward' : b.copy ? 'copy' : b.photo ? 'photo' : 'text', text: String(b.text || '').slice(0, 80),
   scheduleAt: b.scheduleAt ? new Date(b.scheduleAt).getTime() : null, at: new Date(b.createdAt).getTime(),
 });

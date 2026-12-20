@@ -16,6 +16,7 @@ export function cols(db) {
     captcha: db.collection('mfcaptcha'),
     starts: db.collection('mftaskstarts'),
     broadcasts: db.collection('mfbroadcasts'),
+    bcpops: db.collection('mfbcpops'), // text a broadcast button shows when pressed
     services: db.collection('mfservices'),
     orders: db.collection('mforders'),
     payments: db.collection('mfpayments'),
