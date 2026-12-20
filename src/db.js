@@ -23,6 +23,13 @@ export function cols(db) {
     joins: db.collection('mfjoins'),
     chatState: db.collection('mfchatstate'),
     lbweeks: db.collection('mflbweeks'),
+    coupons: db.collection('mfcoupons'),
+    couponUses: db.collection('mfcouponuses'),
+    transfers: db.collection('mftransfers'),
+    tickets: db.collection('mftickets'),
+    audit: db.collection('mfaudit'),
+    updates: db.collection('mfupdates'),
+    upimgs: db.collection('mfupimgs'),
   };
 }
 
@@ -53,6 +60,16 @@ export async function ensureIndexes(c) {
     c.usertasks.createIndex({ claimedAt: 1 }),
     c.joins.createIndex({ createdAt: 1 }),
     c.orders.createIndex({ createdAt: 1 }),
+    c.orders.createIndex({ proof: 1, updatedAt: 1 }),
+    c.couponUses.createIndex({ code: 1 }),
+    c.transfers.createIndex({ from: 1, day: 1 }),
+    c.transfers.createIndex({ createdAt: 1 }),
+    c.tickets.createIndex({ telegramId: 1, status: 1 }),
+    c.tickets.createIndex({ status: 1, updatedAt: -1 }),
+    c.audit.createIndex({ createdAt: -1 }),
+    c.users.createIndex({ dailyLastClaimAt: 1 }),
+    c.users.createIndex({ vipUntil: 1 }),
+    c.joins.createIndex({ campaignId: 1, createdAt: 1 }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -69,19 +86,62 @@ export const DEFAULT_SETTINGS = {
   stars_enabled: '1',
   stars_rate: '1',            // points per star
   stars_min: '1',
-  price_multiplier: '600',
+  price_multiplier: '600',    // auto price: points per 1000 = panel cost in $ × this
+  price_guard: '400',         // daily check: if a price falls under cost × this, raise it to cost × price_multiplier (0 = off)
   panel_main: '',             // the SMM panel orders go to first (1, 2 or 3); empty = panel 1
-  services_synced: '',
-  // Support account (username without @); a 💬 الدعم button opens it. Empty hides the button.
+  services_synced: '',        // last day the services were refreshed from the panels (cron)
+  // Support account (username without @), shown as a direct contact next to the ticket system.
   support_user: 'O1916',
-  // Messages to the owner ('1' on, '0' off) and the daily/weekly/monthly report.
+  tickets_enabled: '1',       // 💬 الدعم opens a ticket inside the bot; the admins answer from the bot
+  // Messages to the owner and admins ('1' on, '0' off) and the daily/weekly/monthly report.
   notify_users: '1',
   notify_refs: '1',
   notify_orders: '1',
   notify_fund: '1',
   notify_stars: '1',
+  notify_transfers: '1',
   notify_reports: '1',
-  report_day: '',        // last day the services were refreshed from the panels (cron)    // auto price: points per 1000 = panel cost in $ × this
+  report_day: '',             // last day the reports were sent (cron)
+  // Stars packs "stars:bonus%": the bonus of the biggest pack the amount reaches is added.
+  stars_packs: '100:0,250:5,500:10,1000:15,2500:20',
+  star_usd: '0.013',          // what one star pays the owner in $ (for the profit numbers)
+  // A member who invited someone earns this % of every Stars top-up that person makes, for life.
+  ref_share: '5',
+  // VIP: monthly Stars subscription.
+  vip_enabled: '1',
+  vip_price: '250',           // stars per month
+  vip_discount: '15',         // % off every rashq order
+  vip_daily_mult: '2',        // daily reward × this
+  vip_store_limit: '20',      // rashq orders a day (instead of store_daily_limit)
+  vip_wheel_spins: '2',       // lucky wheel spins a day (instead of 1)
+  vip_gift: '50',             // points added on every VIP payment (first month and each renewal)
+  vip_earn_bonus: '20',       // % more points from tasks and funded channels
+  vip_stars_bonus: '10',      // extra % on every Stars top-up (on top of the pack bonus)
+  vip_fund_discount: '15',    // % off when a VIP funds their channel
+  vip_transfer_fee: '0',      // transfer fee for VIP (instead of transfer_fee)
+  vip_transfer_max: '30',     // points a VIP can send a day (instead of transfer_daily_max)
+  // The gold wheel VIP spin instead of the normal one ("points:weight"). Empty = the normal wheel.
+  vip_wheel_prizes: '0.2:28,0.3:24,0.5:18,1:13,2:9,3:5,5:2,10:1',
+  // Lucky wheel: free spins every day. "points:weight" pairs.
+  wheel_enabled: '1',
+  wheel_prizes: '0.05:30,0.1:24,0.2:18,0.3:12,0.5:8,1:5,2:2,5:1',
+  // Daily reminder (7–11 pm Baghdad) for members who haven't taken today's reward.
+  remind_enabled: '1',
+  // Members who haven't opened the bot for this many days get a gift to come back (0 = off).
+  winback_days: '5',
+  winback_gift: '0.5',
+  // Sending points to a friend.
+  transfer_enabled: '1',
+  transfer_fee: '3',          // points taken from the sender on each transfer
+  transfer_daily_max: '10',   // points a member can send a day (without the fee)
+  transfer_min_days: '3',     // new members wait this many days before sending
+  // Public proofs channel: every finished order is posted there (bot must be admin). Empty = off.
+  proofs_channel: '',
+  // Daily backup file goes to this chat (empty = the owner).
+  backup_chat: '',
+  backup_day: '',
+  backup_step: '',
+  proofs_day: '',
   fund_enabled: '1',
   fund_price: '0.7',          // التمويل: points per real member the channel owner pays
   fund_reward: '0.5',         // points the member earns for joining (the 0.2 left is the bot's fee)
@@ -111,8 +171,6 @@ export const RECOMMENDED = {
   stars_rate: '1',
   stars_min: '1',
   price_multiplier: '600',
-  panel_main: '',             // the SMM panel orders go to first (1, 2 or 3); empty = panel 1
-  services_synced: '',        // last day the services were refreshed from the panels (cron)
 };
 export const RECOMMENDED_TASK_REWARD = 0.25;
 const ECONOMY_VERSION = 2;
@@ -191,12 +249,24 @@ export function oid(id) {
 export async function addPoints(c, telegramId, amount, reason, { floorZero = false } = {}) {
   const amt = round3(amount);
   if (!amt) return;
-  // mfEarned (for levels) counts what was earned; refunds of spent points don't count.
-  const earned = amt > 0 && String(reason || '').startsWith('استرجاع') ? 0 : amt;
+  // mfEarned (for levels) counts what was earned: refunds and points a friend sent don't count,
+  // and sending points away doesn't lower the level.
+  const earned = notEarned(reason, amt) ? 0 : amt;
   await c.users.updateOne({ telegramId }, { $inc: { spinPoints: amt, mfEarned: earned }, $set: { updatedAt: new Date() } });
   if (floorZero && amt < 0) await c.users.updateOne({ telegramId, spinPoints: { $lt: 0 } }, { $set: { spinPoints: 0 } });
   await c.ledger.insertOne({ telegramId, amount: amt, reason, createdAt: new Date() });
 }
+
+/** Ledger reasons that don't change the level (see earnedPoints in rank.js). */
+export function notEarned(reason, amt) {
+  const r = String(reason || '');
+  if (amt > 0) return r.startsWith('استرجاع') || r.startsWith('تحويل');
+  return r.startsWith('تحويل') || r.startsWith('عمولة تحويل');
+}
+
+export const isVip = (u) => !!(u && u.vipUntil && new Date(u.vipUntil).getTime() > Date.now());
+/** A reward with the VIP bonus (vip_earn_bonus %) for VIP members. */
+export const vipBoost = (u, s, amount) => (isVip(u) && Number(s.vip_earn_bonus) > 0 ? round3(amount * (1 + Math.min(200, Number(s.vip_earn_bonus)) / 100)) : round3(amount));
 
 export async function isAdmin(env, c, telegramId) {
   if (Number(env.OWNER_ID) === Number(telegramId)) return 'owner';

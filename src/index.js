@@ -60,6 +60,8 @@ export default {
   async scheduled(_event, env, ctx) {
     if (!env.BOT_TOKEN || !env.MONGODB_URI) return;
     const key = await webhookSecret(env);
-    ctx.waitUntil(app(env).fetch('https://internal/__cron', { method: 'POST', headers: { 'x-cron-key': key } }));
+    // Separate requests to the object, so each job gets its own budget of outgoing requests (free plan: 50).
+    const jobs = ['main', 'broadcast', 'outreach', 'proofs'];
+    ctx.waitUntil(Promise.all(jobs.map((job) => app(env).fetch(`https://internal/__cron?job=${job}`, { method: 'POST', headers: { 'x-cron-key': key } }).catch((e) => console.error('cron', job, e)))));
   },
 };

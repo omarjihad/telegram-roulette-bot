@@ -2,14 +2,18 @@
 // Mini App (handleApi), so rules, prices and checks are identical in both.
 import { ApiError, handleApi } from './api.js';
 import { escapeHtml, tg } from './tg.js';
-import { periodStats, range, statsText } from './notify.js';
+import { dayStart, periodStats, range, statsText } from './notify.js';
+import { closeTicket, openTicket, rateTicket, replyTicket, ticketsAdmin } from './tickets.js';
+import { SEGMENTS, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
+import { runBackup } from './extras.js';
+import { exportUsers } from './insights.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 // Button colors (Telegram's "style": success = green, primary = blue, danger = red). Older apps just show them plain.
 const STYLE = [
-  [/^(✅|🎁 استلم|⭐ ادفع|🚀|📤)/, 'success'],
+  [/^(✅|🎁 استلم|⭐ ادفع|👑 اشترك|🎡 لف|🚀|📤|💸 حوّل)/, 'success'],
   [/^(❌|⛔|🗑)/, 'danger'],
-  [/^(💰 تجميع|⚡ الرشق|⚡ طلب|📈 التمويل|📈 قنوات|📈 تمويل|📈 موّل|💰 اشترك|🎯 المهام|🔥 الدخول|📢 اشترك|🔗 افتح|📁 أضف|⭐ شحن|🏆|📱|💬)/, 'primary'],
+  [/^(💰 تجميع|⚡ الرشق|⚡ طلب|📈 التمويل|📈 قنوات|📈 تمويل|📈 موّل|💰 اشترك|🎯 المهام|🔥 الدخول|📢 اشترك|🔗 افتح|📁 أضف|⭐ شحن|🏆|📱|💬|🎡|👑|🎟|🔁|↩️)/, 'primary'],
 ];
 const styleOf = (text) => (STYLE.find(([re]) => re.test(text)) || [])[1];
 const withStyle = (b) => { const st = styleOf(b.text); return st ? { ...b, style: st } : b; };
@@ -30,13 +34,15 @@ function makeCtx(x, from, chatId, messageId, callbackId, appUrl) {
   const ctx = {
     ...x, from, chatId, messageId, callbackId, appUrl, auth,
     api: (path, body = {}) => handleApi(x, path, body, auth),
-    async show(text, rows) {
+    async show(text, rows, opts = {}) {
       const markup = { inline_keyboard: rows };
+      // A picture can ride along as a big link preview above the text, so every screen stays one editable message.
+      const preview = opts.preview ? { link_preview_options: { url: opts.preview, prefer_large_media: true, show_above_text: true } } : { link_preview_options: { is_disabled: true } };
       if (ctx.messageId) {
-        const r = await tg(x.env, 'editMessageText', { chat_id: chatId, message_id: ctx.messageId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: markup });
+        const r = await tg(x.env, 'editMessageText', { chat_id: chatId, message_id: ctx.messageId, text, parse_mode: 'HTML', ...preview, reply_markup: markup });
         if (r.ok || /not modified/i.test(r.description || '')) return;
       }
-      const r = await tg(x.env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: markup });
+      const r = await tg(x.env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...preview, reply_markup: markup });
       if (r.ok) ctx.messageId = r.result.message_id;
     },
     async toast(text, alert = false) {
@@ -87,18 +93,27 @@ async function winToast(ctx, r) {
 
 // ---------- screens
 async function home(ctx, me) {
+  // A new update the member hasn't gone through yet: show it first, to the end.
+  if (me.whatsNew) return newsSlide(ctx, me.whatsNew, 0, true);
   const rows = [
     [btn('💰 تجميع النقاط', 'collect'), btn('⚡ الرشق', 'rashq')],
     [btn('📈 التمويل', 'fund'), btn('⭐ شحن نقاط', 'stars')],
     [btn('👤 حسابي', 'acct'), btn('📦 طلباتي', 'orders')],
   ];
-  if (me.leaderboard) rows.push([btn('🏆 المتصدرين', 'top:refs')]);
+  if (me.gift) rows.unshift([btn(`🎁 استلم هديتك (${fmt(me.gift.points)} نقطة)`, 'gift')]);
+  const extra = [];
+  if (me.wheel && me.wheel.enabled) extra.push(btn(`🎡 عجلة الحظ${me.wheel.left ? ' 🔴' : ''}`, 'wheel'));
+  if (me.vip && me.vip.enabled) extra.push(btn(me.vip.active ? '👑 VIP مالتي' : '👑 صير VIP', 'vip'));
+  if (extra.length) rows.push(extra);
+  rows.push([btn('🎟 كود هدية', 'code'), ...(me.transfer ? [btn('🔁 تحويل نقاط', 'xfer')] : [])]);
+  rows.push([...(me.leaderboard ? [btn('🏆 المتصدرين', 'top:refs')] : []), btn(`🆕 التحديثات${me.news && me.news.unseen ? ' 🔴' : ''}`, 'news')]);
   if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
   const last = [];
-  if (me.support) last.push(url('💬 الدعم', `https://t.me/${me.support}`));
+  last.push(btn('💬 الدعم', 'support'));
   if (me.isAdmin) last.push(btn('📊 الإحصائيات', 'stats:today'));
   if (last.length) rows.push(last);
-  await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}\n\nاختار من الأزرار 👇`, rows);
+  const vip = me.vip && me.vip.active ? ' 👑' : '';
+  await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}${vip}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}${me.gift ? `\n🎁 عندك هدية <b>${fmt(me.gift.points)}</b> نقطة تنتظرك!` : ''}\n\nاختار من الأزرار 👇`, rows);
 }
 
 const STAT_TABS = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['lastweek', 'الأسبوع الماضي'], ['month', 'الشهر'], ['lastmonth', 'الشهر الماضي']];
@@ -114,16 +129,50 @@ async function collect(ctx, me) {
   await ctx.show(`💰 <b>تجميع النقاط</b>\nرصيدك: <b>${fmt(me.user.points)}</b> نقطة${bonusLine(me.bonus)}\n\nاختار طريقة 👇`, [
     [btn('🔥 الدخول اليومي', 'daily'), btn('🎯 المهام', 'tasks:0')],
     [btn('📈 قنوات ممولة', 'fearn:0'), btn('👥 الإحالات', 'refs')],
-    [btn('⭐ شحن بالنجوم', 'stars')],
+    [btn('🎡 عجلة الحظ', 'wheel'), btn('🎟 كود هدية', 'code')],
+    [btn('⭐ شحن بالنجوم', 'stars'), btn('🆕 شنو الجديد', 'news')],
     back(),
   ]);
+}
+
+// ---------- 🆕 what's new: slides with a big picture, one message edited slide by slide
+const imgUrl = (ctx, img) => {
+  if (!img) return null;
+  if (/^https:\/\//.test(img)) return img;
+  const base = ctx.env.APP_URL || ctx.appUrl;
+  try { return base ? new URL(img, base).href : null; } catch { return null; }
+};
+async function newsSlide(ctx, u, i, forced = false) {
+  const n = u.slides.length;
+  i = Math.max(0, Math.min(n - 1, i));
+  const sl = u.slides[i];
+  const dots = u.slides.map((_, k) => (k === i ? '●' : '○')).join(' ');
+  const head = i === 0 ? `🆕 <b>${forced ? 'تحديث جديد!' : escapeHtml(u.title)}</b>${forced ? ` · ${escapeHtml(u.title)}` : ''}\n\n` : '';
+  const text = `${head}${sl.icon ? sl.icon + ' ' : ''}<b>${escapeHtml(sl.title)}</b>  <i>(${i + 1}/${n})</i>\n\n${escapeHtml(sl.text)}\n\n${dots}`;
+  const f = forced ? 1 : 0;
+  const nav = [];
+  if (i > 0) nav.push(btn('➡️ السابق', `nw:${u.id}:${i - 1}:${f}`));
+  if (i < n - 1) nav.push(btn(`التالي ⬅️ (${i + 2}/${n})`, `nw:${u.id}:${i + 1}:${f}`));
+  const rows = [nav];
+  if (i === n - 1) rows.push([btn(forced ? '🚀 يلا نبدي' : '✅ تمام', forced ? 'nwok' : 'news')]);
+  if (!forced) rows.push(back('news', '🔙 التحديثات'));
+  await ctx.show(text, rows.filter((r) => r.length), { preview: imgUrl(ctx, sl.img) });
+}
+async function newsList(ctx) {
+  const { updates } = await ctx.api('updates');
+  if (!updates.length) return ctx.show('🆕 <b>التحديثات</b>\n\nماكو تحديثات بعد.', [back()]);
+  const day = (t) => new Date(t + 3 * 3600_000).toISOString().slice(0, 10);
+  const rows = updates.slice(0, 8).map((u) => [btn(`${u.isNew ? '🔴 ' : ''}${u.title} · ${day(u.at)}`, `nw:${u.id}:0:0`)]);
+  rows.push(back());
+  await ctx.show(`🆕 <b>التحديثات</b>\n\nكل شي جديد ضفناه للبوت، مع شرح وصور. اختار تحديث 👇`, rows);
 }
 
 async function daily(ctx, me) {
   const d = me.daily;
   const streak = d.rewards.map((r, i) => (d.canClaim ? (i + 1 < d.day ? '✅' : i + 1 === d.day ? '🎁' : '▫️') : i + 1 <= d.day ? '✅' : '▫️') + fmt(r)).join(' ');
   if (d.canClaim) {
-    return ctx.show(`🔥 <b>الدخول اليومي</b> · اليوم ${d.day} من ${d.rewards.length}\n\n${streak}\n\nجائزتك جاهزة: <b>${fmt(d.rewards[d.day - 1])}</b> نقطة`, [[btn('🎁 استلم', 'dclaim')], back('collect')]);
+    const vip = me.vip && me.vip.active;
+    return ctx.show(`🔥 <b>الدخول اليومي</b> · اليوم ${d.day} من ${d.rewards.length}\n\n${streak}\n\nجائزتك جاهزة: <b>${fmt(d.rewards[d.day - 1])}</b> نقطة${vip ? ' × VIP 👑' : ''}`, [[btn('🎁 استلم', 'dclaim')], back('collect')]);
   }
   const left = Math.max(0, d.nextAt - Date.now());
   const h = Math.floor(left / 3600000), m = Math.floor((left % 3600000) / 60000);
@@ -163,21 +212,29 @@ async function refs(ctx) {
   const rows = [];
   if (r.link) rows.push([url('📤 شارك رابطك', `https://t.me/share/url?url=${encodeURIComponent(r.link)}&text=${encodeURIComponent('🚀 تعال اجمع نقاط وارشق قناتك ببلاش!')}`)]);
   rows.push(back('collect'));
-  await ctx.show(`👥 <b>الإحالات</b>\n\nعن كل صديق يدخل من رابطك ويكمل الاشتراك تاخذ <b>${fmt(r.reward)}</b> نقطة.\n\n🔗 رابطك:\n<code>${escapeHtml(r.link || '—')}</code>\n\n✅ محسوبة: ${r.qualified} · ⏳ بالانتظار: ${r.pending} · 💰 ربحت: ${fmt(r.earned)}\n\n🏆 <b>أكثر الداعين</b>\n${top}`, rows);
+  const share = r.share ? `\n💸 وتاخذ <b>${fmt(r.share)}%</b> من كل شحن نجوم يسويه صديقك، للأبد! (ربحت منها: ${fmt(r.shareEarned)})` : '';
+  await ctx.show(`👥 <b>الإحالات</b>\n\nعن كل صديق يدخل من رابطك ويكمل الاشتراك تاخذ <b>${fmt(r.reward)}</b> نقطة.${share}\n\n🔗 رابطك:\n<code>${escapeHtml(r.link || '—')}</code>\n\n✅ محسوبة: ${r.qualified} · ⏳ بالانتظار: ${r.pending} · 💰 ربحت: ${fmt(r.earned)}\n\n🏆 <b>أكثر الداعين</b>\n${top}`, rows);
 }
 
 async function stars(ctx, me) {
   const r = await ctx.api('store');
   if (!r.stars || !r.stars.enabled) return ctx.show('⭐ الشحن بالنجوم متوقف حالياً.', [back()]);
   await setState(ctx.c, ctx.from.id, 'stars');
-  const q = [10, 50, 100, 250, 500, 1000].filter((n) => n >= r.stars.min).map((n) => btn(`⭐ ${fmt(n)}`, `st:${n}`));
-  await ctx.show(`⭐ <b>شحن نقاط بالنجوم</b>\n\nكل نجمة = <b>${fmt(r.stars.rate)}</b> نقطة، وتنضاف فوراً.\nرصيدك: ${fmt(me.user.points)} نقطة\n\n✍️ <b>اكتب عدد النجوم</b> اللي تريده (من ${fmt(r.stars.min)})، أو اختار:`, [q.slice(0, 3), q.slice(3), back()]);
+  const packs = (r.stars.packs || []).filter((p) => p.stars >= r.stars.min);
+  const list = packs.length ? packs : [10, 50, 100, 250, 500, 1000].filter((n) => n >= r.stars.min).map((n) => ({ stars: n, bonus: 0 }));
+  const q = list.slice(0, 6).map((p) => btn(`⭐ ${fmt(p.stars)}${p.bonus ? ` 🎁+${p.bonus}%` : ''}`, `st:${p.stars}`));
+  const lines = packs.filter((p) => p.bonus).map((p) => `• ${fmt(p.stars)} ⭐ ← <b>${fmt(p.points)}</b> نقطة (+${p.bonus}%)`).join('\n');
+  const rows = [];
+  for (let i = 0; i < q.length; i += 2) rows.push(q.slice(i, i + 2));
+  if (me.vip && me.vip.enabled && !me.vip.active) rows.push([btn('👑 صير VIP', 'vip')]);
+  rows.push(back());
+  await ctx.show(`⭐ <b>شحن نقاط بالنجوم</b>\n\nكل نجمة = <b>${fmt(r.stars.rate)}</b> نقطة، وتنضاف فوراً.${r.stars.vipBonus ? `\n👑 انت VIP: <b>+${r.stars.vipBonus}%</b> بونص زيادة على كل شحن (محسوب).` : r.stars.vipOffer ? `\n👑 الـ VIP ياخذ <b>+${r.stars.vipOffer}%</b> بونص زيادة على كل شحن.` : ''}${lines ? `\n\n🎁 <b>بونص الباقات:</b>\n${lines}` : ''}\n\nرصيدك: ${fmt(me.user.points)} نقطة\n✍️ <b>اكتب عدد النجوم</b> (من ${fmt(r.stars.min)})، أو اختار:`, rows);
 }
 
 async function starsInvoice(ctx, n) {
   const r = await ctx.api('stars/invoice', { stars: n });
   await clearState(ctx.c, ctx.from.id);
-  await ctx.show(`⭐ <b>شحن ${fmt(r.stars)} نجمة</b>\nراح توصلك <b>${fmt(r.points)}</b> نقطة.\n\nاضغط ادفع 👇`, [[url(`⭐ ادفع ${fmt(r.stars)}`, r.link)], back('stars', '🔙 غيّر العدد')]);
+  await ctx.show(`⭐ <b>شحن ${fmt(r.stars)} نجمة</b>\nراح توصلك <b>${fmt(r.points)}</b> نقطة${r.bonus ? ` (ويا بونص ${r.bonus}% 🎁)` : ''}.\n\nاضغط ادفع 👇`, [[url(`⭐ ادفع ${fmt(r.stars)}`, r.link)], back('stars', '🔙 غيّر العدد')]);
 }
 
 async function account(ctx, me) {
@@ -200,8 +257,17 @@ async function top(ctx, board) {
 
 async function orders(ctx) {
   const r = await ctx.api('store');
-  const lines = r.orders.slice(0, 10).map((o) => `${ORDER[o.status] || o.status} · ${escapeHtml(o.service)} × ${fmt(o.quantity)} · ${fmt(o.cost)} نقطة${o.refunded ? ` (رجع ${fmt(o.refunded)})` : ''}`).join('\n') || 'ما سويت طلبات بعد.';
-  await ctx.show(`📦 <b>طلبات الرشق</b>\n\n${lines}`, [[btn('⚡ طلب جديد', 'rashq')], back()]);
+  const list = r.orders.slice(0, 10);
+  const lines = list.map((o, i) => `${i + 1}. ${ORDER[o.status] || o.status} · ${escapeHtml(o.service)} × ${fmt(o.quantity)} · ${fmt(o.cost)} نقطة${o.refunded ? ` (رجع ${fmt(o.refunded)})` : ''}${o.cancelAsked ? ' · ⏳ طلبت إلغاء' : ''}`).join('\n') || 'ما سويت طلبات بعد.';
+  const rows = [];
+  list.slice(0, 5).forEach((o, i) => {
+    const row = [];
+    if (o.canCancel) row.push(btn(`❌ إلغاء ${i + 1}`, `oc:${o.id}`));
+    if (['completed', 'partial'].includes(o.status) && o.serviceId) row.push(btn(`🔁 اطلب ${i + 1} مرة ثانية`, `ro:${o.id}`));
+    if (row.length) rows.push(row);
+  });
+  rows.push([btn('⚡ طلب جديد', 'rashq')], back());
+  await ctx.show(`📦 <b>طلبات الرشق</b>\n\n${lines}${list.some((o) => o.canCancel) ? '\n\nℹ️ الطلب اللي بعده ما بدا تكدر تلغيه وترجعلك نقاطك كاملة.' : ''}`, rows);
 }
 
 // ---------- rashq: category → service → link → quantity → confirm
@@ -220,7 +286,7 @@ async function rashqCategory(ctx, ci) {
   const r = await ctx.api('store');
   const cat = r.categories[ci];
   const list = r.services.filter((v) => v.category === cat);
-  const rows = list.map((v) => [btn(`${v.name} · ${fmt(v.price)} / 1000`, `rs:${v.id}`)]);
+  const rows = list.map((v) => [btn(`${v.vipOnly ? '💎 ' : ''}${v.name} · ${fmt(v.price)} / 1000${v.vipOnly ? ' · VIP' : ''}`, `rs:${v.id}`)]);
   rows.push(back('rashq'));
   await ctx.show(`⚡ <b>${escapeHtml(cat || '')}</b>\nالسعر بالنقاط لكل 1000. اختار الخدمة 👇`, rows);
 }
@@ -235,6 +301,7 @@ async function rashqService(ctx, id) {
   const r = await ctx.api('store');
   const v = r.services.find((s) => s.id === id);
   if (!v) return ctx.toast('الخدمة غير موجودة', true);
+  if (v.vipOnly && !(r.vip && r.vip.active)) return ctx.show(`💎 <b>${escapeHtml(v.name)}</b>\n\nهاي الخدمة <b>حصرية لأعضاء VIP</b> 👑`, [[btn('👑 صير VIP', 'vip')], back('rashq')]);
   await setState(ctx.c, ctx.from.id, 'r_link', { service: id });
   await ctx.show(`⚡ <b>${escapeHtml(v.name)}</b>\n${v.desc ? escapeHtml(v.desc) + '\n' : ''}💲 ${fmt(v.price)} نقطة لكل 1000 · الكمية ${fmt(v.min)} – ${fmt(v.max)}\n\n${linkAsk(v)}`, [back('rashq', '❌ إلغاء')]);
 }
@@ -254,10 +321,13 @@ async function rashqConfirm(ctx, data) {
   if (!v) return ctx.show('الخدمة انشالت، اختار غيرها.', [back('rashq')]);
   const n = Math.floor(Number(data.quantity));
   if (!(n >= v.min && n <= v.max)) { await ctx.toast(`الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}`, true); return rashqQty(ctx, data); }
-  const cost = Math.max(0.001, Math.round((n / 1000) * v.price * 1000) / 1000);
+  const full = Math.max(0.001, Math.round((n / 1000) * v.price * 1000) / 1000);
+  const disc = r.discount && r.discount.total ? r.discount.total : 0;
+  const cost = disc ? Math.max(0.001, Math.round(full * (1 - disc / 100) * 1000) / 1000) : full;
   await setState(ctx.c, ctx.from.id, 'r_ok', { ...data, quantity: n });
   const enough = r.points >= cost;
-  await ctx.show(`🧾 <b>تأكيد الطلب</b>\n\n⚡ ${escapeHtml(v.name)}\n🔗 ${escapeHtml(data.link)}${data.title ? ` (${escapeHtml(data.title)})` : ''}\n🔢 الكمية: ${fmt(n)}\n💰 الكلفة: <b>${fmt(cost)}</b> نقطة\n👛 رصيدك: ${fmt(r.points)}${enough ? '\n\n⚠️ تأكد من الرابط، الطلب يبدي مباشرة وما ينلغي.' : '\n\n❌ نقاطك ما تكفي.'}`,
+  const price = disc ? `<s>${fmt(full)}</s> <b>${fmt(cost)}</b> نقطة (خصم ${disc}%${r.discount.vip ? ' 👑' : ''}${r.discount.code ? ' 🎟' : ''})` : `<b>${fmt(cost)}</b> نقطة`;
+  await ctx.show(`🧾 <b>تأكيد الطلب</b>\n\n⚡ ${escapeHtml(v.name)}\n🔗 ${escapeHtml(data.link)}${data.title ? ` (${escapeHtml(data.title)})` : ''}\n🔢 الكمية: ${fmt(n)}\n💰 الكلفة: ${price}\n👛 رصيدك: ${fmt(r.points)}${enough ? '\n\n⚠️ تأكد من الرابط، الطلب يبدي مباشرة.' : '\n\n❌ نقاطك ما تكفي.'}`,
     enough ? [[btn('✅ تأكيد الطلب', 'rok')], back('rashq', '❌ إلغاء')] : [[btn('⭐ شحن نقاط', 'stars'), btn('💰 تجميع نقاط', 'collect')], back('rashq', '❌ إلغاء')]);
 }
 
@@ -298,18 +368,210 @@ async function fundConfirm(ctx, data) {
 async function fundMine(ctx) {
   const r = await ctx.api('fund');
   const lines = r.mine.slice(0, 10).map((k) => `${FUND[k.status] || k.status} · ${escapeHtml(k.title)} · ${fmt(k.joined)}/${fmt(k.target)}`).join('\n') || 'ما سويت تمويل بعد.';
-  const rows = r.mine.filter((k) => k.status === 'active').slice(0, 5).map((k) => [btn(`⛔ إلغاء ${k.title}`.slice(0, 40), `fc:${k.id}`)]);
+  const rows = r.mine.slice(0, 5).map((k) => [btn(`📊 ${k.title}`.slice(0, 32), `fs:${k.id}`), ...(k.status === 'active' ? [btn('⛔ إلغاء', `fc:${k.id}`)] : [])]);
   rows.push([btn('📈 تمويل جديد', 'fmake')], back('fund'));
   await ctx.show(`📊 <b>تمويلاتي</b>\n\n${lines}`, rows);
 }
 
+
+// ---------- campaign numbers for its owner
+async function fundStats(ctx, id) {
+  const { stats: k } = await ctx.api('fund/stats', { id });
+  const days = k.days.slice(-7).map((d) => `${d.day.slice(5)}  ${'▇'.repeat(Math.min(12, Math.ceil(d.n / Math.max(1, Math.max(...k.days.map((x) => x.n))) * 12)))} ${d.n}${d.left ? ` (−${d.left})` : ''}`).join('\n');
+  await ctx.show(`📊 <b>إحصائيات التمويل</b>\n📢 ${escapeHtml(k.title)} · ${FUND[k.status] || k.status}\n\n👥 اشتركوا: <b>${fmt(k.total)}</b> من ${fmt(k.target)}\n✅ باقين: <b>${fmt(k.stayed)}</b> · 🚪 طلعوا: ${fmt(k.left)} (وانخصمت نقاطهم ورجع مكانهم)\n📈 نسبة البقاء: <b>${k.retention}%</b>\n⚡ السرعة: ${fmt(k.perHour)} عضو/ساعة${k.eta ? `\n⏳ يكمل تقريباً بعد ${k.eta < 48 ? k.eta + ' ساعة' : Math.ceil(k.eta / 24) + ' يوم'}` : ''}\n\n${days ? `<b>آخر الأيام</b>\n<code>${days}</code>` : ''}`, [[btn('🔄 تحديث', `fs:${id}`)], back('fmine')]);
+}
+
+// ---------- VIP
+async function vip(ctx) {
+  const { vip: v } = await ctx.api('vip');
+  if (!v.enabled) return ctx.show('👑 اشتراك VIP متوقف حالياً.', [back()]);
+  const P = v.perks;
+  const perks = [
+    P.gift ? `🎁 هدية <b>${fmt(P.gift)}</b> نقطة فوراً، وكل شهر يتجدد` : '',
+    `🔻 خصم <b>${P.discount}%</b> على كل طلبات الرشق`,
+    P.earn ? `💰 <b>+${P.earn}%</b> نقاط من المهام والتمويل` : '',
+    P.stars ? `⭐ بونص <b>+${P.stars}%</b> على كل شحن نجوم` : '',
+    P.fund ? `📈 خصم <b>${P.fund}%</b> على تمويل قناتك` : '',
+    `🔥 الدخول اليومي <b>×${P.daily}</b>`,
+    P.goldWheel ? `🎡 <b>العجلة الذهبية</b> (جوائز أعلى) · ${P.spins} لفات باليوم` : `🎡 <b>${P.spins}</b> لفات عجلة باليوم`,
+    `💸 ${P.fee ? `تحويل بعمولة ${fmt(P.fee)} بس` : 'تحويل نقاط <b>بلا عمولة</b>'}${P.xferMax ? ` (لحد ${fmt(P.xferMax)} باليوم)` : ''}`,
+    '💎 خدمات رشق <b>حصرية</b> لـ VIP',
+    `⚡ <b>${P.orders}</b> طلب رشق باليوم`,
+    '🎧 دعم بأولوية: تذكرتك توصل أول وحدة',
+    '👑 شارة VIP جنب اسمك',
+  ].filter(Boolean).join('\n');
+  if (v.active) {
+    const d = new Date(v.until + 3 * 3600 * 1000).toISOString().slice(0, 10);
+    return ctx.show(`👑 <b>انت VIP</b> 💛\n\n${perks}\n\n📅 فعال لحد: <b>${d}</b> (يتجدد تلقائياً)\nتكدر تلغي التجديد من إعدادات تيليجرام ← النجوم.`, [back()]);
+  }
+  await ctx.show(`👑 <b>اشتراك VIP</b>\n\n${perks}\n\n💰 السعر: <b>${fmt(v.price)}</b> ⭐ بالشهر، يتجدد تلقائياً وتكدر تلغيه بأي وقت.`, [[btn(`👑 اشترك بـ ${fmt(v.price)} ⭐`, 'vipbuy')], back()]);
+}
+async function vipBuy(ctx) {
+  const r = await ctx.api('vip/invoice');
+  await ctx.show(`👑 <b>اشتراك VIP شهري</b> · ${fmt(r.price)} ⭐\n\nاضغط ادفع 👇 وتتفعل مزاياك فوراً.`, [[url(`⭐ ادفع ${fmt(r.price)}`, r.link)], back('vip')]);
+}
+
+// ---------- gift code
+async function code(ctx) {
+  await setState(ctx.c, ctx.from.id, 'code');
+  await ctx.show('🎟 <b>كود هدية</b>\n\n✍️ دز الكود هنا (مثل MF-AB12C)\nالكودات تنزل بقناة البوت والمسابقات 👀', [back()]);
+}
+async function redeem(ctx, raw) {
+  const r = await ctx.api('coupon/redeem', { code: raw });
+  await clearState(ctx.c, ctx.from.id);
+  await ctx.show(`${escapeHtml(r.text)} 🎉`, r.type === 'discount' ? [[btn('⚡ اطلب رشق هسه', 'rashq')], back()] : [back()]);
+}
+
+// ---------- lucky wheel
+async function wheel(ctx) {
+  const { wheel: w } = await ctx.api('wheel');
+  if (!w.enabled) return ctx.show('🎡 العجلة متوقفة حالياً.', [back()]);
+  const prizes = w.prizes.map((p) => `${fmt(p.points)} نقطة (${p.chance}%)`).join(' · ');
+  const rows = w.left ? [[btn('🎡 لف العجلة', 'wspin')]] : [];
+  if (!w.vip && (w.goldOffer || !w.left)) rows.push([btn(w.goldOffer ? `👑 العجلة الذهبية (لحد ${fmt(w.goldOffer)} نقطة)` : '👑 صير VIP وخذ لفات زيادة', 'vip')]);
+  rows.push(back());
+  await ctx.show(`${w.gold ? '👑 <b>العجلة الذهبية</b>' : '🎡 <b>عجلة الحظ</b>'}\nلفة مجانية كل يوم${w.max > 1 ? ` (${w.max} لـ VIP 👑)` : ''}\n\n🎁 الجوائز: ${prizes}\n\n${w.left ? `عندك <b>${w.left}</b> لفة 👇` : '✅ لفيت اليوم، ارجع باچر.'}`, rows);
+}
+async function wheelSpin(ctx) {
+  const r = await ctx.api('wheel/spin');
+  const frames = ['🎡 تدور… 🔄', '🎡 تدور… ⏳', '🎡 كربت… 👀'];
+  for (const f of frames) { await ctx.show(f, []); await new Promise((ok) => setTimeout(ok, 450)); }
+  const rows = r.left > 0 ? [[btn('🎡 لف مرة ثانية', 'wspin')]] : [];
+  rows.push([btn('💰 تجميع النقاط', 'collect')], back());
+  await ctx.show(r.points > 0 ? `🎉 <b>مبروك!</b>\nربحت <b>${fmt(r.points)}</b> نقطة من العجلة 🎡` : '😅 هالمرة ماكو حظ، جرّب باچر!', rows);
+}
+
+// ---------- send points to a friend
+async function xfer(ctx) {
+  const r = await ctx.api('transfer');
+  const st = r.state;
+  if (!st.enabled) return ctx.show('🔁 تحويل النقاط متوقف حالياً.', [back()]);
+  const hist = r.history.slice(0, 5).map((h) => `${h.out ? '📤' : '📥'} ${fmt(h.amount)} ${h.out ? 'إلى' : 'من'} ${escapeHtml(h.name)}`).join('\n');
+  if (st.openAt) {
+    const h = Math.ceil((st.openAt - Date.now()) / 3600_000);
+    return ctx.show(`🔁 <b>تحويل نقاط</b>\n\n🔒 التحويل يفتحلك بعد <b>${h >= 24 ? Math.ceil(h / 24) + ' يوم' : h + ' ساعة'}</b>.\nالحسابات الجديدة تنتظر ${st.minDays} أيام (حماية من الغش).`, [back()]);
+  }
+  await setState(ctx.c, ctx.from.id, 't_to');
+  await ctx.show(`🔁 <b>تحويل نقاط لصديق</b>\n\n💰 رصيدك: ${fmt(r.points)}\n📊 حد اليوم: ${fmt(st.max)} نقطة · باقيلك <b>${fmt(st.left)}</b>\n💸 العمولة: ${fmt(st.fee)} نقطة لكل تحويل${hist ? `\n\n<b>آخر التحويلات</b>\n${hist}` : ''}\n\n✍️ <b>دز يوزر صديقك</b> (مثل @name) أو الآيدي مالته`, [back()]);
+}
+async function xferAmount(ctx, data) {
+  const r = await ctx.api('transfer');
+  await setState(ctx.c, ctx.from.id, 't_amt', data);
+  const q = [1, 2, 5, 10].filter((n) => n <= r.state.left).map((n) => btn(fmt(n), `xa:${n}`));
+  await ctx.show(`🔁 التحويل إلى <b>${escapeHtml(data.name)}</b>\n\n✍️ <b>اكتب كم نقطة</b> (باقيلك اليوم ${fmt(r.state.left)})\n+ عمولة ${fmt(r.state.fee)} نقطة`, [q, back('home', '❌ إلغاء')].filter((x) => x.length));
+}
+async function xferConfirm(ctx, data) {
+  const r = await ctx.api('transfer');
+  const n = Math.round(Number(data.amount) * 1000) / 1000;
+  if (!(n > 0)) return xferAmount(ctx, data);
+  await setState(ctx.c, ctx.from.id, 't_ok', { ...data, amount: n });
+  const total = Math.round((n + r.state.fee) * 1000) / 1000;
+  await ctx.show(`🧾 <b>تأكيد التحويل</b>\n\n👤 إلى: <b>${escapeHtml(data.name)}</b>\n💰 يوصله: <b>${fmt(n)}</b> نقطة\n💸 العمولة: ${fmt(r.state.fee)}\n➖ ينخصم منك: <b>${fmt(total)}</b>\n👛 رصيدك: ${fmt(r.points)}`, [[btn(`💸 حوّل ${fmt(n)}`, 'xok')], back('home', '❌ إلغاء')]);
+}
+
+// ---------- support tickets
+async function support(ctx, me, ticketId = null) {
+  const r = await ctx.api('support');
+  const direct = r.support ? [url('💬 راسل الدعم مباشرة', `https://t.me/${r.support}`)] : [];
+  if (!r.enabled) return ctx.show(`💬 <b>الدعم</b>\n\nعندك سؤال أو مشكلة؟ راسلنا 👇`, [direct, back()].filter((x) => x.length));
+  const open = r.tickets.find((k) => k.status !== 'closed');
+  await setState(ctx.c, ctx.from.id, 'ticket', { id: ticketId || (open && open.id) || null });
+  const rows = [];
+  if (r.tickets.length) rows.push([btn('📋 تذاكري', 'tks')]);
+  if (direct.length) rows.push(direct);
+  rows.push(back());
+  await ctx.show(`💬 <b>الدعم</b>${open ? ` · تذكرتك #${open.no} ${open.status === 'answered' ? '✅ انرد عليها' : '⏳ مفتوحة'}` : ''}\n\n✍️ <b>اكتب مشكلتك هنا</b> برسالة وحدة: نص، صورة، بصمة، أي شي.\nتوصل للإدارة فوراً ويوصلك الرد هنا 👇`, rows);
+}
+async function myTickets(ctx) {
+  const r = await ctx.api('support');
+  const ST = { open: '⏳ مفتوحة', answered: '✅ انرد عليها', closed: '🔒 مسدودة' };
+  const lines = r.tickets.map((k) => {
+    const last = k.messages[k.messages.length - 1];
+    return `#${k.no} · ${ST[k.status] || k.status}${k.rating ? ' · ' + '⭐'.repeat(k.rating) : ''}\n   ${last ? (last.from === 'staff' ? '🛟 ' : '👤 ') + escapeHtml(last.text.slice(0, 80)) : ''}`;
+  }).join('\n\n') || 'ماكو تذاكر.';
+  await ctx.show(`📋 <b>تذاكري</b>\n\n${lines}`, [[btn('✍️ رسالة جديدة', 'support')], back()]);
+}
+async function staffTickets(ctx) {
+  const r = await ticketsAdmin(ctx, 'tickets/list', {}, ctx.from);
+  const lines = r.tickets.slice(0, 10).map((k) => {
+    const last = k.messages[k.messages.length - 1];
+    return `${k.vip ? '👑 ' : ''}#${k.no} · ${k.status === 'open' ? '🔴' : '🟢'} ${escapeHtml(k.user)}\n   ${last ? escapeHtml(last.text.slice(0, 70)) : ''}`;
+  }).join('\n\n') || 'ماكو تذاكر مفتوحة 🎉';
+  const rows = r.tickets.slice(0, 8).map((k) => [btn(`${k.vip ? '👑 ' : ''}↩️ رد #${k.no}`, `tk:r:${k.id}`), btn(`✅ إغلاق #${k.no}`, `tk:c:${k.id}`)]);
+  rows.push(back());
+  await ctx.show(`🛟 <b>تذاكر الدعم</b> · ${r.open} مفتوحة${r.rating ? ` · ⭐ ${r.rating.avg} (${r.rating.n} تقييم)` : ''}\n\n${lines}`, rows);
+}
+
+// ---------- broadcast composer (admins): any message, buttons, who gets it, when
+const BC_TIMES = [['now', '🚀 هسه'], ['1h', '⏰ بعد ساعة'], ['21', '🌙 الليلة 9'], ['10', '☀️ باچر 10 الصبح']];
+function bcTime(k) {
+  const now = Date.now();
+  if (k === '1h') return now + 3600_000;
+  if (k === '21') { const t = dayStart().getTime() + 21 * 3600_000; return t > now + 120_000 ? t : t + 24 * 3600_000; }
+  if (k === '10') return dayStart().getTime() + 34 * 3600_000;
+  return null;
+}
+async function bcStart(ctx, me) {
+  if (!me.isAdmin) return home(ctx, me);
+  await setState(ctx.c, ctx.from.id, 'bc_msg');
+  await ctx.show('📣 <b>إذاعة جديدة</b>\n\nدز الرسالة اللي تريد توصل للأعضاء: نص، صورة، فيديو، بصمة، أي شي.\nتوصل مثل ما هي بالضبط (حتى التنسيق والإيموجي المميز).', [back('home', '❌ إلغاء')]);
+}
+async function bcButtons(ctx) {
+  await ctx.show('🔘 <b>تريد أزرار روابط تحت الرسالة؟</b>\n\nاكتب كل زر بسطر بالشكل:\n<code>اشترك بالقناة - https://t.me/channel</code>\nوزرين بنفس السطر افصلهم بـ |\n\nزر «🚀 فتح البوت» ينضاف تلقائياً.', [[btn('⏭ بدون أزرار', 'bcb')], back('home', '❌ إلغاء')]);
+}
+async function bcSegment(ctx) {
+  const counts = await Promise.all(Object.keys(SEGMENTS).map((k) => ctx.c.users.countDocuments(segmentQuery(k))));
+  const rows = Object.entries(SEGMENTS).map(([k, t], i) => [btn(`${t} · ${fmt(counts[i])}`, `bcs:${k}`)]);
+  rows.push(back('home', '❌ إلغاء'));
+  await ctx.show('👥 <b>لمن توصل؟</b>', rows);
+}
+async function bcWhen(ctx) {
+  const rows = [BC_TIMES.slice(0, 2).map(([k, t]) => btn(t, `bct:${k}`)), BC_TIMES.slice(2).map(([k, t]) => btn(t, `bct:${k}`)), back('home', '❌ إلغاء')];
+  await ctx.show('🕐 <b>متى تنرسل؟</b>', rows);
+}
+async function bcPreview(ctx, d) {
+  const b = { copy: d.copy, buttons: d.buttons || [], openBtn: true };
+  await sendOne(ctx.env, b, ctx.chatId);
+  ctx.messageId = null; // show the summary under the preview
+  const when = d.at ? new Date(d.at + 3 * 3600_000).toISOString().slice(0, 16).replace('T', ' ') + ' (بغداد)' : 'هسه';
+  const n = await ctx.c.users.countDocuments(segmentQuery(d.segment));
+  await ctx.show(`☝️ هاي معاينة الرسالة.\n\n👥 توصل لـ: <b>${SEGMENTS[d.segment]}</b> (${fmt(n)})\n🕐 الوقت: <b>${when}</b>\n⚡ تنرسل 40 رسالة بالدقيقة تقريباً`, [[btn('✅ ابدأ الإذاعة', 'bcgo')], back('home', '❌ إلغاء')]);
+}
+
+// ---------- start parameters (t.me/bot?start=…)
+async function startParam(ctx, me, p) {
+  if (!p) return false;
+  if (p.startsWith('code_')) {
+    try { await redeem(ctx, p.slice(5)); } catch (e) { if (!(e instanceof ApiError)) throw e; await ctx.show(`❌ ${escapeHtml(e.message)}`, [back()]); }
+    return true;
+  }
+  const map = { news: 'news', store: 'rashq', rashq: 'rashq', wheel: 'wheel', vip: 'vip', support: 'support', fund: 'fund', stars: 'stars', gift: 'gift', refs: 'refs', transfer: 'xfer' };
+  if (map[p]) { await route(ctx, me, map[p]); return true; }
+  return false;
+}
+
 // ---------- routing
-const COMMANDS = { '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders', '/ref': 'refs', '/top': 'top:refs', '/stats': 'stats:today', '/support': 'support' };
+const COMMANDS = {
+  '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders',
+  '/ref': 'refs', '/top': 'top:refs', '/stats': 'stats:today', '/support': 'support', '/code': 'code', '/wheel': 'wheel', '/vip': 'vip', '/send': 'xfer',
+  '/tickets': 'tks:staff', '/news': 'news', '/broadcast': 'bc', '/export': 'export', '/backup': 'backup',
+};
 
 async function route(ctx, me, data) {
   const [cmd, a, b] = data.split(':');
   switch (cmd) {
     case 'home': await clearState(ctx.c, ctx.from.id); return home(ctx, me);
+    case 'news': return newsList(ctx);
+    case 'nw': {
+      const { updates } = await ctx.api('updates');
+      const u = updates.find((x) => x.id === a);
+      if (!u) return newsList(ctx);
+      return newsSlide(ctx, u, Number(b) || 0, data.split(':')[3] === '1');
+    }
+    case 'nwok': {
+      await ctx.api('updates/seen');
+      return home(ctx, await ctx.api('me'));
+    }
     case 'collect': await clearState(ctx.c, ctx.from.id); return collect(ctx, me);
     case 'daily': return daily(ctx, me);
     case 'dclaim': {
@@ -371,9 +633,102 @@ async function route(ctx, me, data) {
       await ctx.toast(`↩️ رجعتلك ${fmt(r.refund)} نقطة`, true);
       return fundMine(ctx);
     }
-    case 'support':
-      if (!me.support) return home(ctx, me);
-      return ctx.show(`💬 <b>الدعم</b>\n\nعندك سؤال أو مشكلة؟ راسلنا على @${escapeHtml(me.support)}`, [[url('💬 راسل الدعم', `https://t.me/${me.support}`)], back()]);
+    case 'support': return support(ctx, me);
+    case 'tks': return a === 'staff' && me.isAdmin ? staffTickets(ctx) : myTickets(ctx);
+    case 'tk': {
+      const [, act, id, n] = data.split(':');
+      if (act === 'u') return support(ctx, me, id);
+      if (act === 's') { const r = await rateTicket(ctx, ctx.from, id, n); await ctx.toast(r.ok ? 'شكراً على تقييمك 💛' : 'قيّمتها من قبل'); return ctx.show('💛 شكراً لتقييمك، يساعدنا نصير أحسن.', [back()]); }
+      if (act === 'r') {
+        if (!me.isAdmin) return home(ctx, me);
+        await setState(ctx.c, ctx.from.id, 'tk_reply', { id });
+        ctx.messageId = null;
+        return ctx.show('↩️ <b>دز ردك هسه</b> (نص، صورة، بصمة…) ويوصل للعضو مثل ما هو.', [back('home', '❌ إلغاء')]);
+      }
+      if (act === 'c') {
+        const r = await closeTicket(ctx, id, me.isAdmin ? { byStaff: true } : { userId: ctx.from.id });
+        await ctx.toast(r.ok ? `✅ انغلقت تذكرة #${r.no}` : 'التذكرة مسدودة من قبل');
+        return me.isAdmin ? staffTickets(ctx) : home(ctx, me);
+      }
+      return home(ctx, me);
+    }
+    case 'oc': {
+      const r = await ctx.api('store/cancel', { id: a });
+      await ctx.toast(r.text, true);
+      return orders(ctx);
+    }
+    case 'ro': {
+      const r = await ctx.api('store/reorder', { id: a });
+      return rashqConfirm(ctx, { service: r.service, link: r.link, quantity: r.quantity });
+    }
+    case 'fs': return fundStats(ctx, a);
+    case 'vip': await clearState(ctx.c, ctx.from.id); return vip(ctx);
+    case 'vipbuy': return vipBuy(ctx);
+    case 'code': return code(ctx);
+    case 'wheel': await clearState(ctx.c, ctx.from.id); return wheel(ctx);
+    case 'wspin': return wheelSpin(ctx);
+    case 'gift': {
+      if (!me.gift) return home(ctx, me);
+      const r = await ctx.api('gift/claim');
+      await ctx.toast(`🎁 انضافت ${fmt(r.points)} نقطة! أهلاً برجعتك 💛`, true);
+      return home(ctx, await ctx.api('me'));
+    }
+    case 'remind': {
+      await ctx.api('remind', { on: a === 'on' });
+      await ctx.toast(a === 'on' ? '🔔 رجعت التذكيرات' : '🔕 تمام، ما راح أذكرك بعد', true);
+      return home(ctx, me);
+    }
+    case 'xfer': return xfer(ctx);
+    case 'xa': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!st || !st.data.to) return xfer(ctx);
+      return xferConfirm(ctx, { ...st.data, amount: Number(a) });
+    }
+    case 'xok': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!st || st.step !== 't_ok') return xfer(ctx);
+      const r = await ctx.api('transfer/send', { to: st.data.to, amount: st.data.amount });
+      await clearState(ctx.c, ctx.from.id);
+      return ctx.show(`✅ <b>تم التحويل!</b>\nوصل <b>${fmt(r.amount)}</b> نقطة لـ ${escapeHtml(r.to)} 💛${r.left != null ? `\nباقيلك اليوم: ${fmt(r.left)}` : ''}`, [[btn('🔁 تحويل ثاني', 'xfer')], back()]);
+    }
+    // admins
+    case 'bc': return bcStart(ctx, me);
+    case 'bcb': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
+      await setState(ctx.c, ctx.from.id, 'bc_seg', { ...st.data, buttons: [] });
+      return bcSegment(ctx);
+    }
+    case 'bcs': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
+      await setState(ctx.c, ctx.from.id, 'bc_when', { ...st.data, segment: SEGMENTS[a] ? a : 'all' });
+      return bcWhen(ctx);
+    }
+    case 'bct': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
+      const d = { ...st.data, at: bcTime(a) };
+      await setState(ctx.c, ctx.from.id, 'bc_ok', d);
+      return bcPreview(ctx, d);
+    }
+    case 'bcgo': {
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!me.isAdmin || !st || st.step !== 'bc_ok') return bcStart(ctx, me);
+      const r = await createBroadcast(ctx, { copy: st.data.copy, buttons: st.data.buttons || [], segment: st.data.segment, scheduleAt: st.data.at }, ctx.from.id);
+      await clearState(ctx.c, ctx.from.id);
+      return ctx.show(r.scheduled ? `⏰ <b>انجدولت الإذاعة</b> لـ ${fmt(r.total)} عضو. توصلك رسالة لما تبدي.` : `🚀 <b>بدت الإذاعة</b> لـ ${fmt(r.total)} عضو. توصلك رسالة لما تخلص.`, [back()]);
+    }
+    case 'export': {
+      if (!me.isAdmin) return home(ctx, me);
+      const r = await exportUsers(ctx, ctx.from.id, 'all', segmentQuery('all'));
+      return ctx.toast(r.text);
+    }
+    case 'backup': {
+      if (!me.isAdmin || me.role !== 'owner') return home(ctx, me);
+      await runBackup(ctx, { force: true });
+      return ctx.show('💾 بدت النسخة الاحتياطية: يوصلك ملف لكل قسم كل دقيقة.', [back()]);
+    }
     default: return home(ctx, me);
   }
 }
@@ -403,7 +758,51 @@ async function typed(ctx, me, text) {
   }
   if (st.step === 'r_qty' || st.step === 'r_ok') { await rashqConfirm(ctx, { ...st.data, quantity: Number(t.replace(/[^\d]/g, '')) }); return true; }
   if (st.step === 'f_chat') { await fundQty(ctx, { chat: t }); return true; }
+  if (st.step === 'code') {
+    try { await redeem(ctx, t); } catch (e) { if (!(e instanceof ApiError)) throw e; await ctx.show(`❌ ${escapeHtml(e.message)}\n\n✍️ جرّب كود ثاني:`, [back()]); }
+    return true;
+  }
+  if (st.step === 't_to') {
+    try {
+      const r = await ctx.api('transfer/check', { to: t });
+      await xferAmount(ctx, { to: String(r.to.id), name: r.to.name });
+    } catch (e) { if (!(e instanceof ApiError)) throw e; await ctx.show(`❌ ${escapeHtml(e.message)}\n\n✍️ دز اليوزر أو الآيدي مرة ثانية:`, [back()]); }
+    return true;
+  }
+  if (st.step === 't_amt' || st.step === 't_ok') { await xferConfirm(ctx, { ...st.data, amount: Number(t.replace(/[^\d.]/g, '')) }); return true; }
+  if (st.step === 'bc_btn') {
+    try {
+      const buttons = parseButtons(t);
+      await setState(ctx.c, ctx.from.id, 'bc_seg', { ...st.data, buttons });
+      await bcSegment(ctx);
+    } catch (e) { if (!(e instanceof ApiError)) throw e; await ctx.show(`❌ ${escapeHtml(e.message)}`, [[btn('⏭ بدون أزرار', 'bcb')], back('home', '❌ إلغاء')]); }
+    return true;
+  }
   if (st.step === 'f_qty' || st.step === 'f_ok') { await fundConfirm(ctx, { ...st.data, target: Number(t.replace(/[^\d]/g, '')) }); return true; }
+  return false;
+}
+
+/** Steps that take any kind of message (photo, voice…), not only text. Returns true if used. */
+async function anyMessage(ctx, me, msg) {
+  const st = await getState(ctx.c, ctx.from.id);
+  if (!st) return false;
+  if (st.step === 'ticket') {
+    const r = await openTicket(ctx, { telegramId: ctx.from.id, ...ctx.from, firstName: ctx.from.first_name, lastName: ctx.from.last_name }, { msg, ticketId: st.data.id });
+    await setState(ctx.c, ctx.from.id, 'ticket', { id: r.id });
+    await ctx.show(`✅ <b>وصلت رسالتك</b> · تذكرة #${r.no}\nيوصلك الرد هنا بأقرب وقت. تكدر تضيف تفاصيل ثانية برسالة جديدة.`, [[btn('📋 تذاكري', 'tks')], back()]);
+    return true;
+  }
+  if (st.step === 'tk_reply' && me.isAdmin) {
+    const r = await replyTicket(ctx, ctx.from, st.data.id, { msg });
+    await clearState(ctx.c, ctx.from.id);
+    await ctx.show(`✅ وصل ردك على تذكرة #${r.no}`, [[btn('🛟 التذاكر', 'tks:staff')], back()]);
+    return true;
+  }
+  if (st.step === 'bc_msg' && me.isAdmin) {
+    await setState(ctx.c, ctx.from.id, 'bc_btn', { copy: { chat: msg.chat.id, id: msg.message_id } });
+    await bcButtons(ctx);
+    return true;
+  }
   return false;
 }
 
@@ -439,7 +838,9 @@ export async function handleChat(x, update, appUrl) {
     if (!me) return;
     const text = msg.text || '';
     const cmd = text.split(/[\s@]/)[0];
+    if (cmd === '/start' && (await startParam(ctx, me, text.split(/\s+/)[1] || ''))) return;
     if (COMMANDS[cmd]) return route(ctx, me, COMMANDS[cmd]);
+    if (await anyMessage(ctx, me, msg)) return;
     if (text && (await typed(ctx, me, text))) return;
     return home(ctx, me);
   } catch (e) {
@@ -451,11 +852,16 @@ export async function handleChat(x, update, appUrl) {
 export const BOT_COMMANDS = [
   { command: 'start', description: '🏠 القائمة الرئيسية' },
   { command: 'points', description: '💰 تجميع النقاط' },
+  { command: 'news', description: '🆕 شنو الجديد بالبوت' },
   { command: 'rashq', description: '⚡ الرشق' },
   { command: 'fund', description: '📈 التمويل' },
   { command: 'stars', description: '⭐ شحن نقاط بالنجوم' },
   { command: 'orders', description: '📦 طلباتي' },
   { command: 'me', description: '👤 حسابي' },
   { command: 'top', description: '🏆 المتصدرين' },
+  { command: 'wheel', description: '🎡 عجلة الحظ' },
+  { command: 'vip', description: '👑 اشتراك VIP' },
+  { command: 'code', description: '🎟 كود هدية' },
+  { command: 'send', description: '🔁 تحويل نقاط لصديق' },
   { command: 'support', description: '💬 الدعم' },
 ];

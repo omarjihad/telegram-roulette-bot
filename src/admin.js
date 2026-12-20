@@ -9,6 +9,20 @@ import { periodStats, range } from './notify.js';
 const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
 import { handleFundAdmin } from './fund.js';
 import { applyRefund, syncRefunds } from './stars.js';
+import { couponView, createCoupon, profitStats } from './money.js';
+import { audit, auditList, runBackup, testProof } from './extras.js';
+import { ticketsAdmin } from './tickets.js';
+import { updatesAdmin } from './updates.js';
+import { SEGMENTS, broadcastView, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
+import { campaignStats } from './fund.js';
+import { exportUsers, statsSeries } from './insights.js';
+
+// Admin calls that only read; everything else goes to the audit log.
+const READ_ONLY = new Set([
+  'stats', 'stats/period', 'stats/series', 'tasks/list', 'forced/list', 'users/find', 'stars/list', 'settings/get', 'admins/list',
+  'broadcast/status', 'updates/list', 'coupons/list', 'audit/list', 'transfers/list', 'tickets/list', 'fund/list', 'fund/stats',
+  'store/panel', 'store/services', 'store/search', 'store/orders',
+]);
 
 const payView = (p) => ({ chargeId: p.chargeId, stars: p.stars, points: p.points, refunded: !!p.refunded, at: new Date(p.createdAt).getTime() });
 const adminOrderView = (o) => ({ id: String(o._id), service: o.serviceName, quantity: o.quantity, cost: o.cost, refunded: o.refunded || 0, status: o.status, link: o.link, at: new Date(o.createdAt).getTime() });
@@ -33,11 +47,27 @@ export async function handleAdmin(x, path, body, auth) {
   const { env, c } = x;
   const role = await isAdmin(env, c, auth.user.id);
   if (!role) throw new ApiError('للمشرفين فقط', 403, 'FORBIDDEN');
+  const out = await adminCall(x, path, body, auth, role);
+  if (!READ_ONLY.has(path) && path !== 'updates/upload' && !(path === 'broadcast/create' && body.test)) {
+    await audit(c, { telegramId: auth.user.id, username: auth.user.username, firstName: auth.user.first_name }, path, body);
+  }
+  return out;
+}
+
+async function adminCall(x, path, body, auth, role) {
+  const { env, c } = x;
   const me = auth.user.id;
   const t = new Date();
 
+  if (path === 'fund/stats') {
+    const k = await c.campaigns.findOne({ _id: oid(body.id) });
+    if (!k) throw new ApiError('غير موجود', 404);
+    return { stats: await campaignStats(c, k) };
+  }
   if (path.startsWith('store/')) return handleStoreAdmin(x, path, body);
   if (path.startsWith('fund/')) return handleFundAdmin(x, path, body);
+  if (path.startsWith('tickets/')) return ticketsAdmin(x, path, body, auth.user);
+  if (path.startsWith('updates/')) return updatesAdmin(x, path, body, auth.user);
 
   switch (path) {
     case 'stats': {
@@ -57,7 +87,73 @@ export async function handleAdmin(x, path, body, auth) {
 
     case 'stats/period': {
       const r = range(String(body.range || 'today'));
-      return { title: r.title, ...(await periodStats(c, r.from, r.to)) };
+      const [st, profit] = await Promise.all([periodStats(c, r.from, r.to), profitStats(c, await getSettings(c), r.from, r.to)]);
+      return { title: r.title, ...st, profit };
+    }
+    case 'stats/series':
+      return statsSeries(c, Math.min(90, Math.max(7, Number(body.days) || 30)));
+
+    // ---------- gift / discount codes
+    case 'coupons/list': {
+      const list = await c.coupons.find({}).sort({ createdAt: -1 }).limit(60).toArray();
+      return { coupons: list.map((k) => couponView(k)) };
+    }
+    case 'coupons/create': {
+      const code = await createCoupon(c, body, me);
+      return { ok: true, code, link: env.BOT_USERNAME ? `https://t.me/${String(env.BOT_USERNAME).replace(/^@/, '')}?start=code_${code}` : null };
+    }
+    case 'coupons/toggle': {
+      await c.coupons.updateOne({ _id: String(body.code) }, { $set: { active: !!body.active } });
+      return { ok: true };
+    }
+    case 'coupons/delete': {
+      await c.coupons.deleteOne({ _id: String(body.code) });
+      return { ok: true };
+    }
+
+    // ---------- VIP by hand (gift a month, or end it)
+    case 'users/vip': {
+      const u = await findUser(c, body.q);
+      const days = Math.floor(Number(body.days) || 0);
+      if (days > 0) {
+        const from = u.vipUntil && new Date(u.vipUntil).getTime() > Date.now() ? new Date(u.vipUntil).getTime() : Date.now();
+        const until = new Date(from + days * 24 * 3600 * 1000);
+        await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: until, vipSince: u.vipSince || t } });
+        if (body.notify !== false) await sendMessage(env, c, u.telegramId, `👑 <b>هدية من الإدارة!</b>
+صرت VIP لمدة ${days} يوم: خصم على الرشق، الدخول اليومي مضاعف، ولفات عجلة زيادة 🎉`);
+        return { ok: true, until: until.getTime() };
+      }
+      await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: null } });
+      return { ok: true, until: null };
+    }
+
+    // ---------- transfers between members
+    case 'transfers/list': {
+      const list = await c.transfers.find({}).sort({ createdAt: -1 }).limit(60).toArray();
+      const ids = [...new Set(list.flatMap((r) => [r.from, r.to]))];
+      const people = new Map((await c.users.find({ telegramId: { $in: ids } }).project({ telegramId: 1, username: 1, firstName: 1, lastName: 1 }).toArray()).map((u) => [u.telegramId, u]));
+      const fees = await c.transfers.aggregate([{ $group: { _id: null, fee: { $sum: '$fee' }, amount: { $sum: '$amount' }, n: { $sum: 1 } } }]).toArray();
+      return {
+        total: fees[0] ? { n: fees[0].n, amount: round3(fees[0].amount), fee: round3(fees[0].fee) } : { n: 0, amount: 0, fee: 0 },
+        transfers: list.map((r) => ({ from: displayName(people.get(r.from)), fromId: r.from, to: displayName(people.get(r.to)), toId: r.to, amount: r.amount, fee: r.fee, at: new Date(r.createdAt).getTime() })),
+      };
+    }
+
+    // ---------- audit log, backup, proofs channel, export
+    case 'audit/list':
+      if (role !== 'owner') throw new ApiError('المالك بس يشوف سجل المشرفين', 403);
+      return auditList(c, body);
+    case 'backup/now': {
+      if (role !== 'owner') throw new ApiError('المالك بس', 403);
+      const r = await runBackup(x, { force: true });
+      if (!r) throw new ApiError('حدد وين توصل النسخة (OWNER_ID أو قناة النسخ)', 422);
+      return { ok: true, text: 'بدت النسخة: يوصلك ملف لكل قسم كل دقيقة 💾' };
+    }
+    case 'proofs/test':
+      return testProof(x);
+    case 'users/export': {
+      const seg = SEGMENTS[body.segment] ? body.segment : 'all';
+      return exportUsers(x, me, seg, segmentQuery(seg));
     }
 
     // ---------- tasks
@@ -261,26 +357,36 @@ export async function handleAdmin(x, path, body, auth) {
       return { ok: true };
     }
 
-    // ---------- broadcast (sent a little every minute by the cron)
+    // ---------- broadcast (sent a little every minute by the cron): text or photo, buttons, segment, time
     case 'broadcast/create': {
       const text = String(body.text || '').trim();
-      if (!text) throw new ApiError('اكتب الرسالة', 422);
+      const photo = String(body.photo || '').trim() || null;
+      if (!text && !photo) throw new ApiError('اكتب الرسالة', 422);
+      if (photo && !/^https:\/\//i.test(photo)) throw new ApiError('رابط الصورة لازم يبدأ بـ https://', 422);
+      const b = { text, photo, buttons: parseButtons(body.buttons), openBtn: body.openBtn !== false, segment: body.segment, scheduleAt: body.scheduleAt ? Number(body.scheduleAt) : null };
       if (body.test) {
-        const r = await tg(env, 'sendMessage', { chat_id: me, text, parse_mode: 'HTML' });
-        if (!r.ok) throw new ApiError('الرسالة بيها خطأ بالتنسيق: ' + (r.description || ''), 422);
+        const r = await sendOne(env, b, me);
+        if (!r.ok) throw new ApiError('الرسالة بيها خطأ: ' + (r.description || ''), 422);
         return { ok: true, test: true };
       }
-      if (await c.broadcasts.findOne({ status: 'running' })) throw new ApiError('اكو إذاعة شغالة، انتظرها تخلص', 409);
-      await c.broadcasts.insertOne({ text, cursor: 0, sent: 0, failed: 0, status: 'running', createdBy: me, createdAt: t });
-      return { ok: true };
+      return createBroadcast(x, b, me);
+    }
+    case 'broadcast/count': {
+      const seg = SEGMENTS[body.segment] ? body.segment : 'all';
+      return { count: await c.users.countDocuments(segmentQuery(seg)) };
     }
     case 'broadcast/status': {
-      const [last] = await c.broadcasts.find({}).sort({ createdAt: -1 }).limit(1).toArray();
-      const audience = await c.users.countDocuments({ botBlocked: { $ne: true }, isBanned: { $ne: true } });
-      return { last: last ? { status: last.status, sent: last.sent, failed: last.failed } : null, audience };
+      const list = await c.broadcasts.find({}).sort({ createdAt: -1 }).limit(8).toArray();
+      const audience = await c.users.countDocuments(segmentQuery('all'));
+      const last = list.find((b) => b.status !== 'scheduled') || null;
+      return {
+        last: last ? { status: last.status, sent: last.sent, failed: last.failed, total: last.total || null } : null, audience,
+        list: list.map(broadcastView), segments: Object.entries(SEGMENTS).map(([key, title]) => ({ key, title })),
+      };
     }
     case 'broadcast/stop': {
-      await c.broadcasts.updateMany({ status: 'running' }, { $set: { status: 'stopped' } });
+      if (body.id) await c.broadcasts.updateOne({ _id: oid(body.id), status: { $in: ['running', 'scheduled'] } }, { $set: { status: 'stopped' } });
+      else await c.broadcasts.updateMany({ status: 'running' }, { $set: { status: 'stopped' } });
       return { ok: true };
     }
 
