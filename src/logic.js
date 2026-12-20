@@ -73,7 +73,7 @@ export async function qualifyReferral(env, c, invitee) {
     `🎉 صديقك <b>${escapeHtml(displayName(invitee))}</b> اشترك بالقنوات وانحسبت دعوته!` + (reward > 0 ? `\n➕ انضافت لك <b>${reward}</b> نقطة.` : ''));
   const referrer = await c.users.findOne({ telegramId: ref.referrerTelegramId });
   const n = await c.referrals.countDocuments({ referrerTelegramId: ref.referrerTelegramId, status: 'qualified' });
-  await notifyOwner(env, c, 'refs', `✅ <b>انحسبت دعوة</b> (اشترك بالاشتراك الإجباري)\n\n👤 ${who(invitee)}\n👥 الداعي: ${who(referrer)}\n🔢 دعواته المحسوبة: <b>${n}</b>${reward > 0 ? ` · أخذ ${reward} نقطة` : ''}`);
+  await notifyOwner(env, c, 'refs', `✅ <b>انحسبت دعوة لعضو</b> <i>(إشعار للإدارة)</i>\n\n👤 المدعو: ${who(invitee)}\n👥 الدعوة انحسبت لـ: ${who(referrer)}\n🔢 دعواته المحسوبة: <b>${n}</b>${reward > 0 ? ` · النقاط (${reward}) راحتله هو` : ''}`);
 }
 
 /** Invitee blocked the bot: the invite stops counting and its reward is taken back. */

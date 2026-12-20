@@ -139,7 +139,7 @@ export async function sendReports(env, c) {
 
 // ---------- event messages
 export function newUserText(user, referrer, total) {
-  return `🆕 <b>عضو جديد دخل البوت</b>\n\n👤 ${who(user)}` +
-    (referrer ? `\n\n👥 <b>عن طريق دعوة:</b> ${who(referrer)}\n⏳ تنحسب الدعوة بعد ما يكمل الاشتراك الإجباري.` : '') +
+  return `🆕 <b>عضو جديد دخل البوت</b> <i>(إشعار للإدارة)</i>\n\n👤 ${who(user)}` +
+    (referrer ? `\n\n👥 <b>دخل من رابط:</b> ${who(referrer)}\n<i>الدعوة تنحسب لهذا العضو مو إلك، بعد ما يكمل المدعو الاشتراك الإجباري.</i>` : '\n\n🔗 دخل بدون رابط دعوة.') +
     (total ? `\n\n📊 عدد الأعضاء: <b>${fmt(total)}</b>` : '');
 }
