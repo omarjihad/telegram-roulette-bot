@@ -17,7 +17,35 @@ const fundCfg = (s) => ({
 const campaignView = (k) => ({
   id: String(k._id), title: k.title, url: k.url, target: k.target, joined: k.target - k.remaining,
   remaining: k.remaining, cost: k.cost, refunded: k.refunded || 0, status: k.status, at: new Date(k.createdAt).getTime(),
+  left: k.left || 0, done: k.status === 'completed' && k.doneAt ? new Date(k.doneAt).getTime() : null,
 });
+
+const DAY = 24 * 3600 * 1000;
+const OFF = 3 * 3600 * 1000; // Baghdad
+
+/** Numbers for one campaign: joins, leaves, how many stayed, and joins per day. */
+export async function campaignStats(c, k) {
+  const [total, left, perDay, firstLast] = await Promise.all([
+    c.joins.countDocuments({ campaignId: k._id }),
+    c.joins.countDocuments({ campaignId: k._id, revoked: true }),
+    c.joins.aggregate([
+      { $match: { campaignId: k._id } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: { $add: ['$createdAt', OFF] } } }, n: { $sum: 1 }, left: { $sum: { $cond: ['$revoked', 1, 0] } } } },
+      { $sort: { _id: 1 } },
+    ]).toArray(),
+    c.joins.aggregate([{ $match: { campaignId: k._id } }, { $group: { _id: null, a: { $min: '$createdAt' }, b: { $max: '$createdAt' } } }]).toArray(),
+  ]);
+  const stayed = total - left;
+  const span = firstLast[0] ? Math.max(1, (new Date(firstLast[0].b) - new Date(firstLast[0].a)) / 3600_000) : 0;
+  return {
+    ...campaignView(k),
+    total, left, stayed,
+    retention: total ? Math.round((stayed / total) * 1000) / 10 : 100,
+    perHour: span ? Math.round((total / span) * 10) / 10 : 0,
+    days: perDay.slice(-14).map((d) => ({ day: d._id, n: d.n, left: d.left })),
+    eta: k.status === 'active' && span && total ? Math.ceil(k.remaining / Math.max(0.01, total / span)) : null, // hours
+  };
+}
 
 /** Active campaigns this user can still join (not their own, not joined before). */
 export async function openCampaigns(c, user, limit = 30) {
@@ -76,6 +104,12 @@ export async function handleFund(x, path, body, user, s) {
       return { ok: true, refund };
     }
 
+    case 'fund/stats': {
+      const k = await c.campaigns.findOne({ _id: oid(body.id), ownerId: user.telegramId });
+      if (!k) throw new ApiError('التمويل غير موجود', 404);
+      return { stats: await campaignStats(c, k) };
+    }
+
     case 'fund/join': {
       if (!cfg.enabled) throw new ApiError('التمويل متوقف حالياً', 403, 'CLOSED');
       const k = await c.campaigns.findOne({ _id: oid(body.id) });
@@ -97,7 +131,7 @@ export async function handleFund(x, path, body, user, s) {
       await addPoints(c, user.telegramId, k.rewardPerJoin, `اشتراك: ${k.title}`);
       const after = await c.campaigns.findOne({ _id: k._id });
       if (after.remaining <= 0 && after.status === 'active') {
-        await c.campaigns.updateOne({ _id: k._id, status: 'active' }, { $set: { status: 'completed', updatedAt: new Date() } });
+        await c.campaigns.updateOne({ _id: k._id, status: 'active' }, { $set: { status: 'completed', doneAt: new Date(), updatedAt: new Date() } });
         await sendMessage(env, c, k.ownerId, `✅ اكتمل تمويل <b>${escapeHtml(k.title)}</b>: وصلت ${k.target} عضو حقيقي 🎉`);
       }
       return { ok: true, reward: k.rewardPerJoin };
@@ -108,18 +142,26 @@ export async function handleFund(x, path, body, user, s) {
   }
 }
 
-/** A member left a funded channel: take the reward back and give the slot back to the campaign. */
+/**
+ * A member left a funded channel: take the reward back (even below zero: they got it for
+ * staying) and give the slot back to the campaign.
+ */
 export async function onFundLeave(env, c, chat, userId) {
   const joins = await c.joins.find({ telegramId: userId, chatId: String(chat.id), revoked: false }).toArray();
   for (const j of joins) {
     const r = await c.joins.updateOne({ _id: j._id, revoked: false }, { $set: { revoked: true, revokedAt: new Date() } });
     if (!r.modifiedCount) continue;
-    if (j.reward > 0) await addPoints(c, userId, -j.reward, `مغادرة: ${chat.title || ''}`, { floorZero: true });
+    if (j.reward > 0) await addPoints(c, userId, -j.reward, `مغادرة: ${chat.title || ''}`);
     const k = await c.campaigns.findOne({ _id: j.campaignId });
     if (k && (k.status === 'active' || k.status === 'completed')) {
-      await c.campaigns.updateOne({ _id: k._id }, { $inc: { remaining: 1 }, $set: { status: 'active', updatedAt: new Date() } });
+      await c.campaigns.updateOne({ _id: k._id }, { $inc: { remaining: 1, left: 1 }, $set: { status: 'active', updatedAt: new Date() } });
+    } else if (k) {
+      await c.campaigns.updateOne({ _id: k._id }, { $inc: { left: 1 } });
     }
-    await sendMessage(env, c, userId, `⚠️ غادرت <b>${escapeHtml(chat.title || '')}</b> فانخصمت <b>${j.reward}</b> نقطة.`);
+    const u = await c.users.findOne({ telegramId: userId }, { projection: { spinPoints: 1 } });
+    const bal = round3(u ? u.spinPoints : 0);
+    await sendMessage(env, c, userId, `⚠️ غادرت <b>${escapeHtml(chat.title || '')}</b> فانخصمت <b>${j.reward}</b> نقطة.`
+      + (bal < 0 ? `\n\n🔻 رصيدك صار <b>${bal}</b> (بالسالب). سوّي مهام أو ادعُ أصدقاء حتى يرجع موجب.` : `\nرصيدك هسه: <b>${bal}</b>`));
   }
 }
 

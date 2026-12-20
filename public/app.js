@@ -137,7 +137,7 @@
     if (t === 'tasks' && (tab !== 'tasks' || sub)) collectSub = sub || null;
     tab = t;
     drawNav();
-    ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin, top: pageTop }[t] || pageHome)();
+    ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin, top: pageTop, wheel: pageWheel }[t] || pageHome)();
   }
 
   // ---------- colors: the admin picks the theme; remembered so the next open has no flash
@@ -159,7 +159,18 @@
       if (data.gate) return showGate(data.gate);
       me = data;
       setTheme(me.theme);
+      const sp = (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param) || '';
+      const START = { store: 'store', rashq: 'store', wheel: 'wheel', fund: 'fund', refs: 'refs', top: 'top' };
+      if (!boot.done && START[sp]) tab = START[sp];
       go(tab === 'admin' && !me.isAdmin ? 'home' : tab);
+      if (!boot.done) {
+        if (sp.startsWith('code_')) codeSheet(sp.slice(5));
+        else if (sp === 'vip') vipSheet();
+        else if (sp === 'support') supportSheet();
+        else if (sp === 'transfer') transferSheet();
+        else if (sp === 'stars') { openStarsNext = true; go('store'); }
+      }
+      boot.done = true;
     } catch (e) {
       render(`<div class="gate"><div class="big">⚠️</div><h2>${esc(e.message)}</h2><button class="btn btn-primary" id="retry">إعادة المحاولة</button></div>`);
       document.getElementById('retry').onclick = boot;
@@ -222,11 +233,11 @@
       <div class="top-row">
         <div class="me-head">
           ${u.photo ? `<img class="me-av" src="${esc(u.photo)}" alt="">` : `<div class="me-av">${initial}</div>`}
-          <div><strong>هلا <bdi>${esc(u.firstName || u.name)}</bdi> 👋</strong><small>${L ? `${L.icon} المستوى ${esc(L.name)}` : `ID: ${u.id}`}</small></div>
+          <div><strong>هلا <bdi>${esc(u.firstName || u.name)}</bdi> ${me.vip && me.vip.active ? '<span class="vip-tag">👑 VIP</span>' : '👋'}</strong><small>${L ? `${L.icon} المستوى ${esc(L.name)}` : `ID: ${u.id}`}</small></div>
         </div>
         <div class="top-acts">
           <button class="icon-btn" id="snd" aria-label="الأصوات">${sfx.on ? '🔊' : '🔇'}</button>
-          ${me.support ? '<button class="icon-btn" id="support" aria-label="الدعم">💬</button>' : ''}
+          <button class="icon-btn" id="support" aria-label="الدعم">💬</button>
           ${me.newsChannel ? '<button class="icon-btn" id="news" aria-label="قناتنا">📢</button>' : ''}
           ${me.isAdmin ? '<button class="icon-btn" data-go="admin" aria-label="الإدارة">⚙️</button>' : ''}
         </div>
@@ -239,6 +250,15 @@
         <span class="lv-bar"><i style="width:${Math.round(L.progress * 100)}%"></i></span>` : ''}
         <div class="bal-acts"><button id="buyStars">⭐ اشحن</button><button data-go="store">⚡ ارشق</button></div>
       </section>
+
+      ${me.gift ? `<button class="card gift-card" id="gift"><span class="gift-ic">🎁</span><span><b>عندك هدية ${fmt(me.gift.points)} نقطة!</b><small>أهلاً برجعتك 💛 استلمها قبل ما تنتهي</small></span><span class="pts-pill">استلم</span></button>` : ''}
+
+      <div class="tools">
+        ${me.wheel && me.wheel.enabled ? `<button class="tool t-wheel" data-go="wheel"><i>🎡</i>عجلة الحظ${me.wheel.left ? '<em></em>' : ''}</button>` : ''}
+        ${me.vip && me.vip.enabled ? `<button class="tool t-vip" id="tVip"><i>👑</i>${me.vip.active ? 'VIP مالتي' : 'صير VIP'}</button>` : ''}
+        <button class="tool t-code" id="tCode"><i>🎟</i>كود هدية</button>
+        ${me.transfer ? '<button class="tool t-xfer" id="tXfer"><i>🔁</i>حوّل نقاط</button>' : ''}
+      </div>
 
       <div class="quick">
         <button class="q" data-sub="list"><i class="q1"><img src="/icons/tasks.svg" alt=""></i>المهام<em id="qTasks" hidden></em></button>
@@ -272,14 +292,22 @@
     const news = document.getElementById('news');
     if (news) news.onclick = () => openLink('https://t.me/' + me.newsChannel.replace(/^@/, ''));
     const sup = document.getElementById('support');
-    if (sup) sup.onclick = () => { haptic(); openLink('https://t.me/' + me.support); };
+    if (sup) sup.onclick = () => { haptic(); supportSheet(); };
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => { haptic(); fn(); }; };
+    bind('tVip', vipSheet); bind('tCode', () => codeSheet()); bind('tXfer', transferSheet);
+    const gb = document.getElementById('gift');
+    if (gb) gb.onclick = async () => {
+      gb.disabled = true;
+      try { const r = await api('gift/claim'); notify('success'); winPopup({ reward: r.points, text: 'هدية رجوعك 🎁' }); await refreshMe(); if (tab === 'home') pageHome(); }
+      catch (e) { toast(e.message, true); gb.disabled = false; }
+    };
     document.getElementById('snd').onclick = (e) => { const on = sfx.toggle(); e.currentTarget.textContent = on ? '🔊' : '🔇'; toast(on ? '🔊 الأصوات شغالة' : '🔇 الأصوات مطفية'); };
     const cb = document.getElementById('claimDaily');
     if (cb) cb.onclick = async () => {
       cb.disabled = true;
       try {
         const r = await api('daily/claim');
-        notify('success'); winPopup({ reward: r.reward, text: `جائزة اليوم ${r.day} من الدخول اليومي` });
+        notify('success'); winPopup({ reward: r.reward, text: `جائزة اليوم ${r.day} من الدخول اليومي${r.mult > 1 ? ` · VIP ×${r.mult} 👑` : ''}` });
         await refreshMe(); if (tab === 'home') pageHome();
       } catch (e) { toast(e.message, true); cb.disabled = false; }
     };
@@ -465,12 +493,16 @@
     const ordersHtml = d.orders.length ? d.orders.map((o) => {
       const [i, l] = ORDER_STATUS[o.status] || ['•', o.status];
       const pct = o.status === 'processing' && o.remains != null ? Math.round(((o.quantity - o.remains) / o.quantity) * 100) : null;
+      const acts = (o.canCancel ? `<button class="btn btn-danger btn-sm" data-ocancel="${o.id}">إلغاء</button>` : '')
+        + (['completed', 'partial'].includes(o.status) && o.serviceId ? `<button class="btn btn-secondary btn-sm" data-oagain="${o.id}">🔁 مثله</button>` : '');
       return `<div class="ord"><span class="ord-ic">${i}</span><span class="ord-m"><b><bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}</b>
-        <small>${l} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ` · رجع ${fmt(o.refunded)}` : ''}${pct != null ? ` · ${pct}%` : ''}</small>
-        ${pct != null ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</span></div>`;
+        <small>${l} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.discount ? ` (خصم ${o.discount}%)` : ''}${o.refunded ? ` · رجع ${fmt(o.refunded)}` : ''}${pct != null ? ` · ${pct}%` : ''}${o.cancelAsked ? ' · ⏳ طلبت إلغاء' : ''}</small>
+        ${pct != null ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</span>${acts ? `<span class="task-btns">${acts}</span>` : ''}</div>`;
     }).join('') : '<p class="muted">ما سويت طلبات بعد.</p>';
     render(`<div class="top-row"><h1 class="page-title title-ic"><img src="/icons/rashq.svg" alt="">الرشق</h1><span class="pts-pill">💰 ${fmt(d.points)}</span></div>
       ${!d.open ? '<div class="card" style="border-color:rgba(239,68,68,.5)">⛔ الرشق متوقف مؤقتاً، ارجع بعد شوية.</div>' : ''}
+      ${d.discount && d.discount.total ? `<div class="card disc-card">🔻 عندك خصم <b>${d.discount.total}%</b> على الرشق${d.discount.vip ? ' · 👑 VIP' : ''}${d.discount.code ? ` · 🎟 كود ${esc(d.discount.codeName)} (لطلب واحد)` : ''}</div>`
+        : d.vip && d.vip.enabled && !d.vip.active ? `<button class="card promo" id="vipPromo"><span style="font-size:26px">👑</span><span><b>خصم ${d.vip.perks.discount}% على كل طلب</b><small>صير VIP وارشق أرخص، ويا ${d.vip.perks.orders} طلب باليوم</small></span><span class="arrow">←</span></button>` : ''}
       ${d.services.length ? `
         <label class="search"><span>🔍</span><input id="sq" type="search" placeholder="دوّر على خدمة… (مثلاً مشاهدات)" value="${esc(storeQuery)}" autocomplete="off"></label>
         <div class="cats">${d.categories.map((k) => `<button class="cat ${k === storeCat && !storeQuery ? 'on' : ''}" data-cat="${esc(k)}"><i>${CAT_ICON[k] || '✨'}</i>${esc(k)}</button>`).join('')}</div>
@@ -496,12 +528,25 @@
     }));
     const sb = document.getElementById('starsBtn');
     if (sb) sb.onclick = () => { haptic(); starsSheet(d.stars); };
+    const vp = document.getElementById('vipPromo');
+    if (vp) vp.onclick = () => { haptic(); vipSheet(); };
+    $page.querySelectorAll('[data-ocancel]').forEach((b) => (b.onclick = () => {
+      const run = async () => { b.disabled = true; try { const r = await api('store/cancel', { id: b.dataset.ocancel }); notify('success'); toast(r.text); pageStore(); } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; } };
+      if (TG && TG.showConfirm) TG.showConfirm('تلغي الطلب؟ ترجعلك نقاطه كاملة أول ما اللوحة توافق.', (ok) => ok && run()); else run();
+    }));
+    $page.querySelectorAll('[data-oagain]').forEach((b) => (b.onclick = async () => {
+      haptic();
+      try { const r = await api('store/reorder', { id: b.dataset.oagain }); const v = byId[r.service]; if (!v) throw new Error('الخدمة ما متوفرة هسه'); orderSheet(v, d, r); }
+      catch (e) { toast(e.message, true); }
+    }));
     if (openStarsNext) { openStarsNext = false; if (d.stars && d.stars.enabled) starsSheet(d.stars); else toast('الشحن بالنجوم متوقف حالياً', true); }
   }
 
-  function orderSheet(v, d) {
+  function orderSheet(v, d, pre = null) {
     const L = v.link || { label: 'الرابط', example: 'https://t.me/...', hint: '', how: '' };
-    const cost = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
+    const disc = d.discount && d.discount.total ? d.discount.total : 0;
+    const full = (q) => Math.max(0.001, Math.round((q / 1000) * v.price * 1000) / 1000);
+    const cost = (q) => (disc ? Math.max(0.001, Math.round(full(q) * (1 - disc / 100) * 1000) / 1000) : full(q));
     const presets = [v.min, 100, 500, 1000, 5000, 10000].filter((q, i, a) => q >= v.min && q <= v.max && a.indexOf(q) === i).slice(0, 5);
     const wrap = document.createElement('div');
     wrap.className = 'sheet-wrap'; sfx.play('open');
@@ -514,14 +559,14 @@
         <span class="ex" dir="ltr">مثال: ${esc(L.example)}</span>
         ${L.how ? `<small>📋 ${esc(L.how)}</small>` : ''}
       </div>
-      <label class="field">${esc(L.label)}<input id="oLink" inputmode="url" autocomplete="off" placeholder="${esc(L.example)}" dir="ltr"></label>
+      <label class="field">${esc(L.label)}<input id="oLink" inputmode="url" autocomplete="off" placeholder="${esc(L.example)}" dir="ltr" value="${pre ? esc(pre.link) : ''}"></label>
       <p class="link-state" id="oLinkSt"></p>
-      <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${presets.includes(1000) ? 1000 : v.min}"></label>
+      <label class="field">الكمية<input id="oQty" type="number" inputmode="numeric" min="${v.min}" max="${v.max}" value="${pre ? pre.quantity : presets.includes(1000) ? 1000 : v.min}"></label>
       <div class="chips">${presets.map((q) => `<button class="chip-btn" data-q="${q}">${fmt(q)}</button>`).join('')}</div>
       <div class="card balance-bar"><span>الكلفة</span><b id="oCost"></b></div>
       <p class="muted" id="oBal" style="margin:0"></p>
       <button class="btn btn-primary" id="oGo">🚀 اطلب الآن</button>
-      <p class="muted" style="margin:0;font-size:11.5px;text-align:center">⚠️ تأكد من الرابط قبل الطلب. الطلب يبدي مباشرة وما ينلغي.</p>
+      <p class="muted" style="margin:0;font-size:11.5px;text-align:center">⚠️ تأكد من الرابط قبل الطلب. إذا الطلب ما بدا تكدر تلغيه من «طلباتي».</p>
     </div>`;
     document.body.appendChild(wrap);
     const close = () => wrap.remove();
@@ -551,7 +596,7 @@
     li.onblur = () => { clearTimeout(timer); checkLink(); };
     const upd = () => {
       const n = Math.floor(Number(q.value) || 0), c = cost(n);
-      wrap.querySelector('#oCost').textContent = `${fmt(c)} نقطة`;
+      wrap.querySelector('#oCost').innerHTML = disc ? `<s class="muted">${fmt(full(n))}</s> ${fmt(c)} نقطة <small class="gold">−${disc}%</small>` : `${fmt(c)} نقطة`;
       const ok = n >= v.min && n <= v.max, enough = d.points >= c;
       wrap.querySelector('#oBal').textContent = !ok ? `الكمية لازم بين ${fmt(v.min)} و ${fmt(v.max)}` : enough ? `يبقى برصيدك ${fmt(Math.round((d.points - c) * 1000) / 1000)} نقطة` : `نقاطك ما تكفي (عندك ${fmt(d.points)})`;
       go.disabled = !ok || !enough || !d.open || !goodLink;
@@ -560,6 +605,7 @@
     q.oninput = upd;
     wrap.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { q.value = b.dataset.q; upd(); }));
     upd();
+    if (pre && pre.link) checkLink();
     go.onclick = async () => {
       if (!goodLink) return toast('حط رابط صحيح أولاً', true);
       go.disabled = true;
@@ -573,14 +619,17 @@
   // ---------- Telegram Stars top-up
   let openStarsNext = false;
   function starsSheet(st) {
-    const quick = [10, 50, 100, 500, 1000].filter((n) => n >= st.min);
+    const packs = (st.packs || []).filter((p) => p.stars >= st.min);
+    const quick = packs.length ? packs.map((p) => p.stars) : [10, 50, 100, 500, 1000].filter((n) => n >= st.min);
+    const bonusOf = (n) => { let b = 0; for (const p of packs) if (n >= p.stars) b = p.bonus; return b; };
     const wrap = document.createElement('div');
     wrap.className = 'sheet-wrap'; sfx.play('open');
     wrap.innerHTML = `<div class="sheet">
       <div class="sheet-head"><strong>⭐ اشحن نقاط بالنجوم</strong><button class="x" data-x>✕</button></div>
       <p class="muted" style="margin:0">اكتب شكد نجمة تريد تشحن. كل نجمة = ${fmt(st.rate)} نقطة، وتنضاف فوراً.</p>
       <label class="field">عدد النجوم<input id="sN" type="number" inputmode="numeric" min="${st.min}" max="10000" value="${quick.includes(100) ? 100 : st.min}" style="font-size:22px;font-weight:900;text-align:center"></label>
-      <div class="chips">${quick.map((n) => `<button class="chip-btn" data-n="${n}">⭐ ${fmt(n)}</button>`).join('')}</div>
+      ${packs.length ? `<div class="packs">${packs.map((p) => `<button class="pack ${p.bonus >= 15 ? 'pack-hot' : ''}" data-n="${p.stars}">${p.bonus ? `<em>+${p.bonus}%</em>` : ''}<b>⭐ ${fmt(p.stars)}</b><small>${fmt(p.points)} نقطة</small></button>`).join('')}</div>`
+        : `<div class="chips">${quick.map((n) => `<button class="chip-btn" data-n="${n}">⭐ ${fmt(n)}</button>`).join('')}</div>`}
       <div class="card balance-bar"><span>راح توصلك</span><b id="sP"></b></div>
       <button class="btn btn-primary" id="sGo">⭐ ادفع</button>
     </div>`;
@@ -591,7 +640,9 @@
     const upd = () => {
       const n = Math.floor(Number(inp.value) || 0);
       const ok = n >= st.min && n <= 10000;
-      wrap.querySelector('#sP').textContent = ok ? `${fmt(Math.round(n * st.rate * 1000) / 1000)} نقطة` : `من ${fmt(st.min)} لحد 10,000 نجمة`;
+      const b = bonusOf(n);
+      wrap.querySelector('#sP').innerHTML = ok ? `${fmt(Math.round(n * st.rate * (1 + b / 100) * 1000) / 1000)} نقطة${b ? ` <small class="gold">(+${b}% بونص 🎁)</small>` : ''}` : `من ${fmt(st.min)} لحد 10,000 نجمة`;
+      wrap.querySelectorAll('.pack').forEach((x) => x.classList.toggle('on', Number(x.dataset.n) === n));
       go.textContent = ok ? `⭐ ادفع ${fmt(n)} نجمة` : '⭐ ادفع';
       go.disabled = !ok;
     };
@@ -688,9 +739,9 @@
         <div class="card"><h3>📊 تمويلاتي</h3>${d.mine.length ? d.mine.map((k) => {
           const [i, l] = st[k.status] || ['•', k.status];
           const pct = Math.round((k.joined / k.target) * 100);
-          return `<div class="row" style="flex-wrap:wrap"><span style="flex:1"><bdi>${esc(k.title)}</bdi><small>${fmt(k.joined)} / ${fmt(k.target)} عضو · ${fmt(k.cost)} نقطة${k.refunded ? ` · رجع ${fmt(k.refunded)}` : ''}</small>
+          return `<div class="row" style="flex-wrap:wrap"><span style="flex:1"><bdi>${esc(k.title)}</bdi><small>${fmt(k.joined)} / ${fmt(k.target)} عضو · ${fmt(k.cost)} نقطة${k.left ? ` · 🚪 طلع ${fmt(k.left)} (رجع مكانهم)` : ''}${k.refunded ? ` · رجع ${fmt(k.refunded)}` : ''}</small>
             <span class="bar"><i style="width:${pct}%"></i></span></span>
-            <span class="task-btns"><span class="badge ${k.status === 'completed' ? 'qualified' : k.status === 'canceled' ? 'revoked' : ''}">${i} ${l}</span>${k.status === 'active' ? `<button class="btn btn-danger btn-sm" data-fc="${k.id}">إلغاء</button>` : ''}</span></div>`;
+            <span class="task-btns"><span class="badge ${k.status === 'completed' ? 'qualified' : k.status === 'canceled' ? 'revoked' : ''}">${i} ${l}</span><button class="btn btn-secondary btn-sm" data-fstat="${k.id}">📊</button>${k.status === 'active' ? `<button class="btn btn-danger btn-sm" data-fc="${k.id}">إلغاء</button>` : ''}</span></div>`;
         }).join('') : '<p class="muted">ما سويت تمويل بعد.</p>'}</div>`);
       const f = document.getElementById('fMake');
       const upd = () => {
@@ -709,12 +760,258 @@
           notify('success'); toast(`📈 بدأ التمويل! انخصمت ${fmt(r.cost)} نقطة`); refreshMe(); pageFund();
         } catch (err) { notify('error'); toast(err.message, true); btn.disabled = false; }
       };
+      $page.querySelectorAll('[data-fstat]').forEach((b) => (b.onclick = () => { haptic(); fundStatsSheet(b.dataset.fstat); }));
       $page.querySelectorAll('[data-fc]').forEach((b) => (b.onclick = () => {
         const run = async () => { b.disabled = true; try { const r = await api('fund/cancel', { id: b.dataset.fc }); toast(`رجعتلك ${fmt(r.refund)} نقطة`); refreshMe(); pageFund(); } catch (err) { toast(err.message, true); b.disabled = false; } };
         if (TG && TG.showConfirm) TG.showConfirm('تلغي التمويل؟ ترجعلك نقاط الأعضاء اللي ما وصلوا.', (ok) => ok && run()); else run();
       }));
     }
     $page.querySelectorAll('[data-ft]').forEach((b) => (b.onclick = () => { haptic(); fundTab = b.dataset.ft; pageFund(); }));
+  }
+
+  // ---------- shared bottom sheet
+  function openSheet(title, inner) {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap'; sfx.play('open');
+    wrap.innerHTML = `<div class="sheet"><div class="sheet-head"><strong>${title}</strong><button class="x" data-x>✕</button></div>${inner}</div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(); };
+    return { wrap, close, $: (s) => wrap.querySelector(s) };
+  }
+  const payInvoice = (link, onPaid) => {
+    if (TG && TG.openInvoice) TG.openInvoice(link, (status) => { if (status === 'paid') onPaid(); else if (status === 'failed') toast('فشل الدفع، جرّب مرة ثانية', true); });
+    else openLink(link);
+  };
+
+  // ---------- one-series bar chart (SVG) with a tap/hover tooltip
+  function barChart(labels, values, unit = '') {
+    const W = 320, H = 150, pad = { l: 30, r: 6, t: 10, b: 22 };
+    const max = Math.max(1, ...values);
+    const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(max))); const m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; })();
+    const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b, n = values.length;
+    const slot = iw / n, bw = Math.max(2, Math.min(18, slot - 2));
+    const y = (v) => pad.t + ih - (v / nice) * ih;
+    const ticks = [0, nice / 2, nice];
+    const every = Math.ceil(n / 6);
+    const bars = values.map((v, i) => {
+      const x = pad.l + i * slot + (slot - bw) / 2, top = y(v), h = Math.max(0, pad.t + ih - top);
+      const r = Math.min(4, bw / 2, h);
+      const d = h > 0 ? `M${x},${pad.t + ih}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${pad.t + ih}Z` : '';
+      return `<g data-i="${i}"><rect class="hit" x="${pad.l + i * slot}" y="${pad.t}" width="${slot}" height="${ih}" fill="transparent"/>${d ? `<path class="bar-m" d="${d}"/>` : ''}</g>`;
+    }).join('');
+    const xl = labels.map((l, i) => (i % every === 0 || i === n - 1 ? `<text x="${pad.l + i * slot + slot / 2}" y="${H - 6}" text-anchor="middle">${esc(l)}</text>` : '')).join('');
+    const yl = ticks.map((t) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${pad.l - 4}" y="${y(t) + 3}" text-anchor="end">${fmt(t)}</text>`).join('');
+    const id = 'ch' + Math.random().toString(36).slice(2, 7);
+    setTimeout(() => {
+      const box = document.getElementById(id); if (!box) return;
+      const tip = box.querySelector('.ch-tip');
+      const show = (g) => {
+        box.querySelectorAll('g.on').forEach((x) => x.classList.remove('on'));
+        if (!g) { tip.hidden = true; return; }
+        g.classList.add('on');
+        const i = Number(g.dataset.i);
+        tip.innerHTML = `<b>${fmt(values[i])}</b> ${esc(unit)}<small>${esc(labels[i])}</small>`;
+        tip.hidden = false;
+        const left = ((pad.l + i * slot + slot / 2) / W) * 100;
+        tip.style.left = Math.min(85, Math.max(15, left)) + '%';
+      };
+      box.querySelectorAll('g[data-i]').forEach((g) => { g.onpointerenter = () => show(g); g.onclick = () => show(g); });
+      box.onpointerleave = () => show(null);
+    }, 0);
+    return `<div class="chart" id="${id}"><div class="ch-tip" hidden></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(unit)}">${yl}${bars}<g class="xl">${xl}</g></svg></div>`;
+  }
+
+  // ---------- VIP
+  async function vipSheet() {
+    let v;
+    try { v = (await api('vip')).vip; } catch (e) { return toast(e.message, true); }
+    if (!v.enabled) return toast('اشتراك VIP متوقف حالياً', true);
+    const perks = [['🔻', `خصم ${v.perks.discount}% على كل الرشق`], ['🔥', `الدخول اليومي ×${v.perks.daily}`], ['⚡', `${v.perks.orders} طلب رشق باليوم`], ['🎡', `${v.perks.spins} لفات عجلة باليوم`], ['👑', 'شارة VIP جنب اسمك']];
+    const sh = openSheet('👑 اشتراك VIP', `
+      <div class="vip-hero"><span class="vip-crown">👑</span><b>${v.active ? 'انت VIP 💛' : 'صير VIP'}</b><small>${v.active ? `فعال لحد ${new Date(v.until).toLocaleDateString('ar-IQ')} · يتجدد تلقائياً` : `${fmt(v.price)} ⭐ بالشهر · تلغيه بأي وقت`}</small></div>
+      <div class="perks">${perks.map(([i, t]) => `<div><i>${i}</i>${esc(t)}</div>`).join('')}</div>
+      ${v.active ? '<p class="muted" style="margin:0;text-align:center">تلغي التجديد من إعدادات تيليجرام ← النجوم ← الاشتراكات.</p>' : `<button class="btn btn-primary vip-btn" id="vGo">👑 اشترك بـ ${fmt(v.price)} ⭐</button>`}`);
+    const b = sh.$('#vGo');
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api('vip/invoice');
+        payInvoice(r.link, async () => { notify('success'); sh.close(); toast('👑 مبروك! صرت VIP'); for (let i = 0; i < 4; i++) { await new Promise((s) => setTimeout(s, 1500)); await refreshMe(); if (me.vip && me.vip.active) break; } go(tab); });
+      } catch (e) { toast(e.message, true); }
+      b.disabled = false;
+    };
+  }
+
+  // ---------- gift codes
+  function codeSheet(prefill = '') {
+    const sh = openSheet('🎟 كود هدية', `
+      <p class="muted" style="margin:0">عندك كود؟ اكتبه هنا وخذ هديتك: نقاط أو خصم على الرشق.</p>
+      <label class="field">الكود<input id="cIn" dir="ltr" autocomplete="off" placeholder="MF-XXXXX" value="${esc(prefill)}" style="text-align:center;font-size:20px;font-weight:900;letter-spacing:2px;text-transform:uppercase"></label>
+      <button class="btn btn-primary" id="cGo">🎁 استخدم الكود</button>`);
+    const b = sh.$('#cGo');
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api('coupon/redeem', { code: sh.$('#cIn').value });
+        notify('success'); sh.close();
+        if (r.type === 'points') winPopup({ reward: r.value, text: `كود ${r.code}` }); else toast(r.text);
+        await refreshMe(); go(tab);
+      } catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
+    };
+    if (prefill) b.click();
+  }
+
+  // ---------- send points to a friend
+  async function transferSheet() {
+    let d;
+    try { d = await api('transfer'); } catch (e) { return toast(e.message, true); }
+    const st = d.state;
+    if (!st.enabled) return toast('التحويل متوقف حالياً', true);
+    const hist = d.history.slice(0, 6).map((h) => `<div class="row"><span>${h.out ? '📤 إلى' : '📥 من'} <bdi>${esc(h.name)}</bdi><small>${ago(h.at)}</small></span><span class="${h.out ? 'minus' : 'plus'}">${h.out ? '−' : '+'}${fmt(h.amount)}</span></div>`).join('');
+    if (st.openAt) {
+      const h = Math.ceil((st.openAt - Date.now()) / 3600000);
+      return openSheet('🔁 تحويل نقاط', `<div class="empty"><b>🔒</b>التحويل يفتحلك بعد ${h >= 24 ? Math.ceil(h / 24) + ' يوم' : h + ' ساعة'}<br><small class="muted">الحسابات الجديدة تنتظر ${st.minDays} أيام (حماية من الغش)</small></div>`);
+    }
+    const sh = openSheet('🔁 تحويل نقاط لصديق', `
+      <div class="grid3"><div class="num"><strong>${fmt(d.points)}</strong><span>رصيدك</span></div><div class="num"><strong>${fmt(st.left)}</strong><span>باقي اليوم</span></div><div class="num"><strong>${fmt(st.fee)}</strong><span>العمولة</span></div></div>
+      <label class="field">يوزر صديقك أو الآيدي<input id="tTo" dir="ltr" placeholder="@username" autocomplete="off"></label>
+      <p class="link-state" id="tWho"></p>
+      <label class="field">كم نقطة؟<input id="tAmt" type="number" inputmode="decimal" step="0.01" min="0.01" max="${st.left}"></label>
+      <div class="chips">${[1, 2, 5, 10].filter((n) => n <= st.left).map((n) => `<button class="chip-btn" data-n="${n}">${n}</button>`).join('')}</div>
+      <div class="card balance-bar"><span>ينخصم منك</span><b id="tTot">—</b></div>
+      <button class="btn btn-primary" id="tGo" disabled>💸 حوّل</button>
+      ${hist ? `<h3 style="margin:6px 0 0">آخر التحويلات</h3>${hist}` : ''}`);
+    let to = null, seq = 0, timer = null;
+    const inp = sh.$('#tTo'), amt = sh.$('#tAmt'), goB = sh.$('#tGo'), who = sh.$('#tWho');
+    const upd = () => {
+      const n = Number(amt.value) || 0;
+      sh.$('#tTot').textContent = n > 0 ? `${fmt(Math.round((n + st.fee) * 1000) / 1000)} نقطة` : '—';
+      goB.disabled = !to || !(n > 0) || n > st.left || n + st.fee > d.points;
+      goB.textContent = to ? `💸 حوّل ${n > 0 ? fmt(n) : ''} لـ ${to.name}` : '💸 حوّل';
+    };
+    const check = async () => {
+      const v = inp.value.trim(); to = null; upd();
+      if (!v) { who.textContent = ''; return; }
+      const my = ++seq; who.textContent = '⏳ ندوّر…'; who.className = 'link-state';
+      try { const r = await api('transfer/check', { to: v }); if (my !== seq) return; to = r.to; who.textContent = `✅ ${r.to.name}`; who.className = 'link-state ok'; }
+      catch (e) { if (my !== seq) return; who.textContent = '❌ ' + e.message; who.className = 'link-state bad'; }
+      upd();
+    };
+    inp.oninput = () => { clearTimeout(timer); timer = setTimeout(check, 600); };
+    amt.oninput = upd;
+    sh.wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { amt.value = b.dataset.n; upd(); }));
+    goB.onclick = async () => {
+      goB.disabled = true;
+      try {
+        const r = await api('transfer/send', { to: String(to.id), amount: Number(amt.value) });
+        notify('success'); sh.close(); toast(`✅ وصل ${fmt(r.amount)} نقطة لـ ${r.to}`); await refreshMe(); go(tab);
+      } catch (e) { notify('error'); toast(e.message, true); upd(); }
+    };
+  }
+
+  // ---------- support tickets
+  async function supportSheet() {
+    let d;
+    try { d = await api('support'); } catch (e) { return toast(e.message, true); }
+    if (!d.enabled) return d.support ? openLink('https://t.me/' + d.support) : toast('الدعم مو متوفر هسه', true);
+    const ST = { open: ['⏳', 'مفتوحة'], answered: ['✅', 'انرد عليها'], closed: ['🔒', 'مسدودة'] };
+    const open = d.tickets.find((k) => k.status !== 'closed');
+    const thread = (k) => k.messages.map((m) => `<div class="msg ${m.from === 'staff' ? 'staff' : 'mine'}">${esc(m.text)}<small>${m.from === 'staff' ? '🛟 الدعم · ' : ''}${ago(m.at)}</small></div>`).join('');
+    const sh = openSheet('💬 الدعم', `
+      ${open ? `<div class="ticket"><div class="row"><b>تذكرة #${open.no}</b><span class="badge ${open.status === 'answered' ? 'qualified' : ''}">${ST[open.status][0]} ${ST[open.status][1]}</span></div><div class="thread">${thread(open)}</div></div>` : '<p class="muted" style="margin:0">اكتب مشكلتك أو سؤالك، توصل للإدارة فوراً ويوصلك الرد هنا وبالبوت 💛</p>'}
+      <label class="field">${open ? 'أضف رسالة' : 'رسالتك'}<textarea id="sTx" placeholder="اشرح المشكلة بالتفصيل…" style="min-height:90px"></textarea></label>
+      <button class="btn btn-primary" id="sGo">📨 إرسال</button>
+      <p class="muted" style="margin:0;font-size:12px;text-align:center">تريد ترسل صورة؟ دز /support بالبوت وارسلها هناك.</p>
+      ${d.support ? `<button class="btn btn-secondary" id="sDirect">💬 راسل الدعم مباشرة @${esc(d.support)}</button>` : ''}
+      ${d.tickets.filter((k) => k !== open).slice(0, 4).map((k) => `<div class="row"><span>#${k.no} · ${ST[k.status][0]} ${ST[k.status][1]}<small>${esc((k.messages[0] || {}).text || '').slice(0, 60)}</small></span>${k.rating ? '⭐'.repeat(k.rating) : ''}</div>`).join('')}`);
+    const th = sh.wrap.querySelector('.thread'); if (th) th.scrollTop = th.scrollHeight;
+    const dr = sh.$('#sDirect'); if (dr) dr.onclick = () => openLink('https://t.me/' + d.support);
+    const b = sh.$('#sGo');
+    b.onclick = async () => {
+      b.disabled = true;
+      try { const r = await api('support/open', { text: sh.$('#sTx').value, id: open ? open.id : null }); notify('success'); sh.close(); toast(`✅ وصلت رسالتك · تذكرة #${r.no}`); }
+      catch (e) { notify('error'); toast(e.message, true); b.disabled = false; }
+    };
+  }
+
+  // ---------- invite card: Telegram's share sheet + story
+  async function shareCard() {
+    haptic();
+    try {
+      const r = await api('share/prepare', { kind: 'card' });
+      if (r.id && TG && TG.shareMessage) return TG.shareMessage(r.id, (sent) => { if (sent) { notify('success'); toast('🚀 انرسلت! كل واحد يدخل من رابطك ينحسبلك'); } });
+      if (r.link) openLink(`https://t.me/share/url?url=${encodeURIComponent(r.link)}&text=${encodeURIComponent('🚀 تعال اجمع نقاط وارشق قناتك ببلاش!')}`);
+    } catch (e) { toast(e.message, true); }
+  }
+  async function shareStory() {
+    haptic();
+    try {
+      const r = await api('share/prepare', { kind: 'card' });
+      if (!r.story || !TG || !TG.shareToStory) return toast('حدّث تيليجرام حتى تنشر ستوري', true);
+      TG.shareToStory(r.story, { text: `🚀 اجمع نقاط ببلاش وارشق قناتك!\n${r.link || ''}`.slice(0, 200), widget_link: r.link ? { url: r.link, name: 'ادخل البوت' } : undefined });
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ---------- 🎡 lucky wheel
+  let wheelAngle = 0;
+  async function pageWheel() {
+    render(`${backBtn()}<h1 class="page-title">🎡 عجلة الحظ</h1><div class="loader"><span></span></div>`);
+    let w;
+    try { w = (await api('wheel')).wheel; } catch (e) { return render(`${backBtn()}<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'wheel') return;
+    if (!w.enabled) return render(`${backBtn()}<div class="empty"><b>🎡</b>العجلة متوقفة حالياً</div>`);
+    const n = w.prizes.length, seg = 360 / n, R = 140, C = 150;
+    const pt = (a, r = R) => [C + r * Math.sin((a * Math.PI) / 180), C - r * Math.cos((a * Math.PI) / 180)];
+    const slices = w.prizes.map((p, i) => {
+      const a0 = i * seg, a1 = a0 + seg, [x0, y0] = pt(a0), [x1, y1] = pt(a1), [tx, ty] = pt(a0 + seg / 2, R * 0.66);
+      return `<path d="M${C},${C}L${x0},${y0}A${R},${R} 0 ${seg > 180 ? 1 : 0} 1 ${x1},${y1}Z" class="ws ws${i % 2}"/>
+        <text x="${tx}" y="${ty}" transform="rotate(${a0 + seg / 2} ${tx} ${ty})" text-anchor="middle" dominant-baseline="middle">${fmt(p.points)}</text>`;
+    }).join('');
+    const bulbs = Array.from({ length: 24 }, (_, i) => { const [x, y] = pt(i * 15, R + 6); return `<circle cx="${x}" cy="${y}" r="3" class="bulb ${i % 2 ? 'b2' : ''}"/>`; }).join('');
+    render(`${backBtn()}<h1 class="page-title">🎡 عجلة الحظ</h1>
+      <p class="page-sub">لفة مجانية كل يوم${w.max > 1 ? ` · انت VIP 👑 عندك ${w.max} لفات` : ''}. الجوائز تنضاف فوراً لرصيدك.</p>
+      <div class="wheel-box">
+        <div class="wheel-ptr"></div>
+        <svg class="wheel" id="wheel" viewBox="0 0 300 300" style="transform:rotate(${wheelAngle}deg)"><circle cx="150" cy="150" r="148" class="wrim"/>${slices}${bulbs}<circle cx="150" cy="150" r="24" class="whub"/><text x="150" y="151" text-anchor="middle" dominant-baseline="middle" class="whub-t">MF</text></svg>
+      </div>
+      <button class="btn btn-primary wheel-go" id="spin" ${w.left ? '' : 'disabled'}>${w.left ? `🎡 لف العجلة (${w.left})` : '✅ لفيت اليوم · ارجع باچر'}</button>
+      ${!w.vip && !w.left ? '<button class="card promo" id="toVip"><span style="font-size:28px">👑</span><span><b>تريد لفات زيادة؟</b><small>VIP ياخذ أكثر من لفة كل يوم</small></span><span class="arrow">←</span></button>' : ''}
+      <div class="card"><h3>🎁 الجوائز</h3><div class="chips">${w.prizes.map((p) => `<span class="chip-btn" style="cursor:default">${fmt(p.points)} نقطة · ${p.chance}%</span>`).join('')}</div></div>`);
+    const tv = document.getElementById('toVip'); if (tv) tv.onclick = vipSheet;
+    const b = document.getElementById('spin');
+    b.onclick = async () => {
+      b.disabled = true; haptic('medium');
+      try {
+        const r = await api('wheel/spin');
+        // Land the middle of the won slice under the pointer, after 5 full turns.
+        const jitter = (Math.random() - 0.5) * seg * 0.6;
+        const target = 360 - (r.index * seg + seg / 2) + jitter;
+        wheelAngle = wheelAngle - (wheelAngle % 360) + 360 * 5 + target;
+        const el = document.getElementById('wheel');
+        el.style.transition = 'transform 4.2s cubic-bezier(.17,.67,.12,1)';
+        el.style.transform = `rotate(${wheelAngle}deg)`;
+        const tick = setInterval(() => sfx.play('tap'), 140);
+        setTimeout(async () => {
+          clearInterval(tick);
+          if (r.points > 0) { notify('success'); winPopup({ reward: r.points, text: 'من عجلة الحظ 🎡' }); } else toast('😅 هالمرة ماكو حظ، جرّب باچر');
+          await refreshMe(); if (tab === 'wheel') pageWheel();
+        }, 4300);
+      } catch (e) { notify('error'); toast(e.message, true); }
+    };
+  }
+
+  // ---------- funding: numbers for the channel owner
+  async function fundStatsSheet(id) {
+    let k;
+    try { k = (await api('fund/stats', { id })).stats; } catch (e) { return toast(e.message, true); }
+    openSheet(`📊 ${esc(k.title)}`, `
+      <div class="grid3"><div class="num"><strong>${fmt(k.total)}</strong><span>اشتركوا</span></div><div class="num"><strong>${fmt(k.stayed)}</strong><span>باقين</span></div><div class="num"><strong>${fmt(k.left)}</strong><span>طلعوا</span></div></div>
+      <div class="card balance-bar"><span>نسبة البقاء</span><b>${k.retention}%</b></div>
+      <span class="bar"><i style="width:${Math.round((k.joined / k.target) * 100)}%"></i></span>
+      <p class="muted" style="margin:0">${fmt(k.joined)} من ${fmt(k.target)} · ⚡ ${fmt(k.perHour)} عضو بالساعة${k.eta ? ` · يكمل تقريباً بعد ${k.eta < 48 ? k.eta + ' ساعة' : Math.ceil(k.eta / 24) + ' يوم'}` : ''}</p>
+      ${k.days.length ? `<h3 style="margin:4px 0 0">المشتركين كل يوم</h3>${barChart(k.days.map((d) => d.day.slice(5)), k.days.map((d) => d.n), 'مشترك')}` : ''}
+      <p class="muted" style="margin:0;font-size:12px">اللي يطلع من قناتك تنخصم نقاطه ويرجع مكانه للتمويل، فتوصلك العدد كامل.</p>`);
   }
 
   // ---------- referrals
@@ -726,9 +1023,11 @@
     const st = { qualified: 'محسوبة', pending: 'بالانتظار', revoked: 'ملغية', rejected: 'مرفوضة' };
     render(`${backBtn()}<h1 class="page-title title-ic"><img src="/icons/invite.svg" alt="">الإحالات</h1>
       <p class="page-sub">عن كل صديق يدخل من رابطك ويكمل الاشتراك تاخذ <b style="color:var(--accent-glow)">${fmt(r.reward)}</b> نقطة.</p>
+      ${r.share ? `<div class="card share-card">💸 <span><b>وتاخذ ${fmt(r.share)}% من كل شحن يسويه صديقك، للأبد!</b><small>ربحت منها لحد هسه: ${fmt(r.shareEarned)} نقطة</small></span></div>` : ''}
       <div class="card"><h3>🔗 رابط دعوتك</h3>
         ${r.link ? `<div class="link-box"><span style="flex:1">${esc(r.link)}</span></div>
-        <div class="two" style="margin-top:10px"><button class="btn btn-secondary" id="copy">📋 نسخ</button><button class="btn btn-primary" id="share">📤 مشاركة</button></div>`
+        <div class="two" style="margin-top:10px"><button class="btn btn-secondary" id="copy">📋 نسخ</button><button class="btn btn-primary" id="share">📤 مشاركة</button></div>
+        <div class="two" style="margin-top:8px"><button class="btn btn-secondary" id="card">🎴 بطاقة دعوة</button><button class="btn btn-secondary" id="story">📸 انشر ستوري</button></div>`
         : '<p class="muted">الرابط مو جاهز بعد (لازم المشرف يضبط BOT_USERNAME).</p>'}
       </div>
       <div class="grid3">
@@ -747,6 +1046,8 @@
       try { await navigator.clipboard.writeText(r.link); toast('✅ انسخ الرابط'); }
       catch (_) { const t = document.createElement('textarea'); t.value = r.link; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('✅ انسخ الرابط'); }
     };
+    const cardB = document.getElementById('card'); if (cardB) cardB.onclick = shareCard;
+    const storyB = document.getElementById('story'); if (storyB) storyB.onclick = shareStory;
     const share = document.getElementById('share');
     if (share) share.onclick = () => openLink(`https://t.me/share/url?url=${encodeURIComponent(r.link)}&text=${encodeURIComponent('🚀 تعال اجمع نقاط وموّل قناتك ببلاش!')}`);
   }
@@ -812,6 +1113,7 @@
     let stats, tasks, forced, settings, bc;
     try {
       [stats, tasks, forced, settings, bc] = await Promise.all([api('admin/stats'), api('admin/tasks/list'), api('admin/forced/list'), api('admin/settings/get'), api('admin/broadcast/status')]);
+
     } catch (e) { return render(`<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
     if (tab !== 'admin') return;
     const s = settings.settings;
@@ -831,7 +1133,27 @@
         <div class="seg" id="statSeg">${[['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['month', 'الشهر']].map(([k, l], i) => `<button data-range="${k}" class="${i ? '' : 'on'}">${l}</button>`).join('')}</div>
         <div class="seg seg-sm" id="statSeg2">${[['lastweek', 'الأسبوع الماضي'], ['lastmonth', 'الشهر الماضي']].map(([k, l]) => `<button data-range="${k}">${l}</button>`).join('')}</div>
         <div id="statBox" class="stat-grid"><p class="muted">⏳</p></div>
+        <div id="profitBox" class="profit"></div>
       </section>
+      <details class="card" id="dCharts"><summary>📈 الرسوم البيانية</summary><div class="inner">
+        <div class="seg" id="chMetric">${[['users', 'أعضاء'], ['refs', 'دعوات'], ['orders', 'طلبات'], ['stars', 'نجوم'], ['tasks', 'مهام'], ['joins', 'تمويل']].map(([k, l], i) => `<button data-m="${k}" class="${i ? '' : 'on'}">${l}</button>`).join('')}</div>
+        <div class="seg seg-sm" id="chDays">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم']].map(([k, l]) => `<button data-d="${k}" class="${k === 30 ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div id="chartBox"><p class="muted">⏳</p></div>
+      </div></details>
+      <details class="card" id="dTickets"><summary>🛟 تذاكر الدعم</summary><div class="inner" id="tkBox"><p class="muted">تحميل…</p></div></details>
+      <details class="card" id="dCoupons"><summary>🎟 أكواد الهدايا والخصم</summary><div class="inner">
+        <form id="fCoupon" class="inner" style="padding:0">
+          <div class="two">
+            <label class="field">النوع<select name="type"><option value="points">🎁 نقاط</option><option value="discount">🔻 خصم % على الرشق</option></select></label>
+            <label class="field">القيمة (نقاط أو %)<input name="value" type="number" step="0.01" value="1"></label>
+            <label class="field">كم شخص يستخدمه<input name="maxUses" type="number" value="50"></label>
+            <label class="field">ينتهي بعد (أيام، 0 = أبد)<input name="days" type="number" value="7"></label>
+          </div>
+          <label class="field">الكود (فارغ = عشوائي)<input name="code" dir="ltr" placeholder="MF-RAMADAN" style="text-transform:uppercase"></label>
+          <button class="btn btn-primary">➕ سوّي كود</button>
+        </form>
+        <div id="cpBox"></div>
+      </div></details>
       ${owner ? `<details class="card"><summary>⚖️ نظام النقاط المقترح</summary><div class="inner">
         <p class="muted" style="line-height:1.9">نظام يخلي رصيد اللوحة يطول ويربحك:<br>
         • الدخول اليومي: 0.1 → 0.8 (2 نقطة بالأسبوع)<br>• الدعوة: 1 نقطة<br>• المهمة: 0.25 نقطة<br>
@@ -893,6 +1215,7 @@
             <label class="field">نقاط المشترك<input name="fund_reward" type="number" step="0.01" value="${esc(s.fund_reward)}"></label>
             <label class="field">أقل / أكثر عدد<input name="fund_min" type="number" value="${esc(s.fund_min)}" style="margin-bottom:4px"><input name="fund_max" type="number" value="${esc(s.fund_max)}"></label>
           </div>
+          <label class="field">🛟 تذاكر الدعم داخل البوت<select name="tickets_enabled"><option value="1">شغالة</option><option value="0" ${s.tickets_enabled === '0' ? 'selected' : ''}>مطفية (زر الدعم يفتح اليوزر)</option></select></label>
           <label class="field">💬 يوزر الدعم (بدون @، فارغ = يختفي الزر)<input name="support_user" value="${esc(s.support_user || '')}" dir="ltr" placeholder="O1916"></label>
           <label class="field">🎨 ألوان التطبيق<select name="theme">${[['gold', 'ذهبي'], ['violet', 'بنفسجي'], ['ocean', 'أزرق'], ['emerald', 'زمردي']].map(([k, l]) => `<option value="${k}" ${s.theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
@@ -903,7 +1226,7 @@
       <details class="card"><summary>🔔 الإشعارات والتقارير</summary><div class="inner">
         <form id="fNotify" class="inner" style="padding:0">
           <p class="muted" style="margin:0">توصل رسالة بالبوت للمالك ولكل المشرفين عن كل وحدة شغالة.</p>
-          ${[['notify_users', '🆕 عضو جديد يدخل البوت (ويا الداعي إذا دخل من رابط)'], ['notify_refs', '✅ دعوة انحسبت (بعد الاشتراك الإجباري)'], ['notify_orders', '⚡ طلب رشق'], ['notify_fund', '📈 تمويل جديد'], ['notify_stars', '⭐ شحن نجوم'], ['notify_reports', '📊 تقرير كل يوم، وكل أسبوع (السبت)، وكل شهر']].map(([k, l]) => `<label class="field">${l}<select name="${k}"><option value="1">شغال</option><option value="0" ${s[k] === '0' ? 'selected' : ''}>مطفي</option></select></label>`).join('')}
+          ${[['notify_users', '🆕 عضو جديد يدخل البوت (ويا الداعي إذا دخل من رابط)'], ['notify_refs', '✅ دعوة انحسبت (بعد الاشتراك الإجباري)'], ['notify_orders', '⚡ طلب رشق'], ['notify_fund', '📈 تمويل جديد'], ['notify_stars', '⭐ شحن نجوم و VIP'], ['notify_transfers', '🔁 تحويل نقاط بين الأعضاء'], ['notify_reports', '📊 تقرير كل يوم، وكل أسبوع (السبت)، وكل شهر']].map(([k, l]) => `<label class="field">${l}<select name="${k}"><option value="1">شغال</option><option value="0" ${s[k] === '0' ? 'selected' : ''}>مطفي</option></select></label>`).join('')}
           <button class="btn btn-primary">💾 حفظ</button>
         </form>
       </div></details>
@@ -927,10 +1250,71 @@
 
       <details class="card"><summary>📣 الإذاعة</summary><div class="inner">
         <p class="muted">${bc.last ? `آخر إذاعة: ${{ running: '⏳ شغالة', done: '✅ خلصت', stopped: '⛔ موقوفة' }[bc.last.status] || bc.last.status} · وصلت ${bc.last.sent} · فشلت ${bc.last.failed}` : 'ماكو إذاعات بعد.'} · الجمهور: ${bc.audience}</p>
+        <p class="muted" style="margin:0;font-size:12.5px">💡 تريد ترسل فيديو أو بصمة أو ملف؟ دز /broadcast بالبوت وارسله هناك، يوصل مثل ما هو.</p>
         <form id="fBc" class="inner" style="padding:0"><label class="field">الرسالة (يدعم &lt;b&gt; و &lt;a href&gt;)<textarea name="text"></textarea></label>
-          <div class="two"><button class="btn btn-secondary" name="test" value="1">🧪 تجربة لي</button><button class="btn btn-primary">📣 إرسال للكل</button></div></form>
-        ${bc.last && bc.last.status === 'running' ? '<button class="btn btn-danger" id="bcStop">⛔ إيقاف الإذاعة</button>' : ''}
+          <label class="field">🖼 صورة (رابط https، اختياري)<input name="photo" dir="ltr" placeholder="https://…/image.jpg"></label>
+          <label class="field">🔘 أزرار (كل زر بسطر: النص - الرابط، وزرين بسطر افصلهم بـ |)<textarea name="buttons" dir="auto" style="min-height:56px" placeholder="قناتنا - https://t.me/channel"></textarea></label>
+          <div class="two">
+            <label class="field">👥 لمن؟<select name="segment">${(bc.segments || []).map((g) => `<option value="${g.key}">${esc(g.title)}</option>`).join('')}</select></label>
+            <label class="field">🕐 متى؟ (فارغ = هسه)<input name="when" type="datetime-local"></label>
+          </div>
+          <label class="row"><span>زر «🚀 فتح البوت» تحت الرسالة</span><input type="checkbox" name="openBtn" checked></label>
+          <p class="muted" id="bcCount" style="margin:0"></p>
+          <div class="two"><button class="btn btn-secondary" name="test" value="1">🧪 تجربة لي</button><button class="btn btn-primary">📣 إرسال</button></div></form>
+        ${(bc.list || []).filter((b) => b.status === 'running' || b.status === 'scheduled').map((b) => `<div class="row"><span>${b.status === 'running' ? `⏳ شغالة · ${b.sent}/${b.total || '?'}` : `⏰ مجدولة ${new Date(b.scheduleAt).toLocaleString('ar-IQ')}`}<small>${esc(b.text || b.kind)}</small></span><button class="btn btn-danger btn-sm" data-bstop="${b.id}">⛔</button></div>`).join('')}
       </div></details>
+
+      <details class="card"><summary>👑 VIP والنجوم والعمولة</summary><div class="inner">
+        <form id="fMoney" class="inner" style="padding:0">
+          <div class="two">
+            <label class="field">اشتراك VIP<select name="vip_enabled"><option value="1">شغال</option><option value="0" ${s.vip_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">سعر VIP (نجوم بالشهر)<input name="vip_price" type="number" value="${esc(s.vip_price)}"></label>
+            <label class="field">خصم VIP على الرشق %<input name="vip_discount" type="number" value="${esc(s.vip_discount)}"></label>
+            <label class="field">مضاعف الدخول اليومي<input name="vip_daily_mult" type="number" step="0.1" value="${esc(s.vip_daily_mult)}"></label>
+            <label class="field">طلبات رشق باليوم لـ VIP<input name="vip_store_limit" type="number" value="${esc(s.vip_store_limit)}"></label>
+            <label class="field">لفات العجلة لـ VIP<input name="vip_wheel_spins" type="number" value="${esc(s.vip_wheel_spins)}"></label>
+          </div>
+          <label class="field">⭐ باقات النجوم (نجوم:بونص%)<input name="stars_packs" dir="ltr" value="${esc(s.stars_packs)}"></label>
+          <div class="two">
+            <label class="field">💸 عمولة الداعي من الشحن %<input name="ref_share" type="number" step="0.1" value="${esc(s.ref_share)}"></label>
+            <label class="field">💵 النجمة تسوى ($)<input name="star_usd" type="number" step="0.001" value="${esc(s.star_usd)}"></label>
+          </div>
+          <label class="field">🛡 حماية الربح: إذا السعر نزل تحت كلفة × (0 = مطفية)<input name="price_guard" type="number" value="${esc(s.price_guard)}"></label>
+          <p class="muted" style="margin:-4px 0 0;font-size:12px">كل يوم يفحص أسعار اللوحات؛ إذا وحدة غلّت وصار السعر تحت كلفة × هالرقم، يرفعه لـ كلفة × ${esc(s.price_multiplier)} ويبلغك.</p>
+          <button class="btn btn-primary">💾 حفظ</button>
+        </form>
+      </div></details>
+
+      <details class="card"><summary>🎡 العجلة والتذكير والتحويل</summary><div class="inner">
+        <form id="fEngage" class="inner" style="padding:0">
+          <label class="field">🎡 عجلة الحظ<select name="wheel_enabled"><option value="1">شغالة</option><option value="0" ${s.wheel_enabled === '0' ? 'selected' : ''}>مطفية</option></select></label>
+          <label class="field">جوائز العجلة (نقاط:وزن، الوزن الأكبر = يطلع أكثر)<input name="wheel_prizes" dir="ltr" value="${esc(s.wheel_prizes)}"></label>
+          <label class="field">⏰ تذكير الدخول اليومي (7–11 بالليل)<select name="remind_enabled"><option value="1">شغال</option><option value="0" ${s.remind_enabled === '0' ? 'selected' : ''}>مطفي</option></select></label>
+          <div class="two">
+            <label class="field">💛 هدية الرجوع بعد كم يوم غياب (0 = مطفية)<input name="winback_days" type="number" value="${esc(s.winback_days)}"></label>
+            <label class="field">نقاط هدية الرجوع<input name="winback_gift" type="number" step="0.01" value="${esc(s.winback_gift)}"></label>
+            <label class="field">🔁 تحويل النقاط<select name="transfer_enabled"><option value="1">شغال</option><option value="0" ${s.transfer_enabled === '0' ? 'selected' : ''}>متوقف</option></select></label>
+            <label class="field">عمولة التحويل (نقاط)<input name="transfer_fee" type="number" step="0.01" value="${esc(s.transfer_fee)}"></label>
+            <label class="field">أعلى تحويل باليوم<input name="transfer_daily_max" type="number" step="0.01" value="${esc(s.transfer_daily_max)}"></label>
+            <label class="field">الجدد ينتظرون (أيام)<input name="transfer_min_days" type="number" value="${esc(s.transfer_min_days)}"></label>
+          </div>
+          <button class="btn btn-primary">💾 حفظ</button>
+        </form>
+        <button class="btn btn-secondary" id="xferList">🔁 شوف آخر التحويلات</button>
+        <div id="xferBox"></div>
+      </div></details>
+
+      <details class="card"><summary>📢 قناة الإثباتات والنسخ والتصدير</summary><div class="inner">
+        <form id="fProof" class="inner" style="padding:0">
+          <label class="field">✅ قناة الإثباتات (كل طلب يكمل ينشر بيها، البوت لازم أدمن)<input name="proofs_channel" dir="ltr" value="${esc(s.proofs_channel)}" placeholder="@proofs"></label>
+          <label class="field">💾 وين توصل النسخة الاحتياطية اليومية (فارغ = المالك)<input name="backup_chat" dir="ltr" value="${esc(s.backup_chat)}" placeholder="آيدي كروب أو قناة خاصة"></label>
+          <button class="btn btn-primary">💾 حفظ</button>
+        </form>
+        <div class="two"><button class="btn btn-secondary" id="proofTest">🧪 جرّب قناة الإثباتات</button>${owner ? '<button class="btn btn-secondary" id="backupNow">💾 نسخة هسه</button>' : ''}</div>
+        <div class="two"><select id="expSeg" class="mini" style="width:100%">${(bc.segments || []).map((g) => `<option value="${g.key}">${esc(g.title)}</option>`).join('')}</select><button class="btn btn-secondary" id="expGo">📤 تصدير الأعضاء (Excel)</button></div>
+      </div></details>
+
+      ${owner ? `<details class="card" id="dAudit"><summary>🧾 سجل المشرفين</summary><div class="inner" id="auditBox"><p class="muted">تحميل…</p></div></details>` : ''}
 
       ${owner ? `<details class="card"><summary>🛡 المشرفين</summary><div class="inner" id="admBox"><p class="muted">تحميل…</p></div></details>
       <details class="card"><summary>♻️ تصفير البوت</summary><div class="inner">
@@ -1088,6 +1472,7 @@
         ${u.orders.length ? u.orders.map((o) => `<div class="row"><span>${ORD[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref="${o.id}">↩️ رجّع نقاطه</button>` : ''}</div>`).join('') : '<p class="muted" style="margin:0">ماكو طلبات.</p>'}
 
         <h3 style="margin:4px 0 0">📜 آخر حركاته</h3>
+        <div class="two"><button class="btn btn-secondary" id="vipGive">👑 هدية VIP شهر</button><button class="btn btn-secondary" id="vipEnd">⛔ إنهاء VIP</button></div>
         ${Math.abs(u.points - u.ledgerSum) > 0.001 ? `<div class="card" style="padding:10px;font-size:12.5px;line-height:1.7;border-color:rgba(251,191,36,.5)">⚠️ رصيده (${fmt(u.points)}) يختلف عن مجموع سجله بالبوت الجديد (${fmt(u.ledgerSum)}). الفرق ${fmt(Math.round((u.points - u.ledgerSum) * 1000) / 1000)} تغيّر من مكان ثاني: نقاط قبل البوت الجديد، أو التصفير، أو البوت القديم إذا بعده شغال.</div>` : '<p class="muted" style="margin:0;font-size:12px">✅ رصيده مطابق لسجله.</p>'}
         ${u.ledger.length ? u.ledger.map((l) => `<div class="row"><span>${esc(l.reason)}<small>${ago(l.at)}</small></span><span class="${l.amount >= 0 ? 'plus' : 'minus'}">${l.amount >= 0 ? '+' : ''}${fmt(l.amount)}</span></div>`).join('') : '<p class="muted" style="margin:0">ماكو حركات.</p>'}
 
@@ -1109,6 +1494,8 @@
         if (TG && TG.showConfirm) TG.showConfirm('تلغي الطلب وترجعله نقاطه؟', (ok) => ok && run()); else run();
       }));
       form('banBtn').onclick = (e) => busy(e.target, async () => { await api('admin/users/ban', { q, ban: !u.banned }); await reload(); });
+      form('vipGive').onclick = (e) => busy(e.target, async () => { await api('admin/users/vip', { q, days: 30 }); toast('👑 صار VIP شهر'); });
+      form('vipEnd').onclick = (e) => busy(e.target, async () => { await api('admin/users/vip', { q, days: 0 }); toast('⛔ انتهى VIP'); });
     };
     form('fFind').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value; busy(e.submitter, async () => { const r = await api('admin/users/find', { q }); showUser(r.user, q); }); };
 
@@ -1119,18 +1506,93 @@
       document.querySelectorAll('#statSeg button, #statSeg2 button').forEach((b) => b.classList.toggle('on', b.dataset.range === name));
       const r = await api('admin/stats/period', { range: name });
       form('statBox').innerHTML = ST.map(([k, i, l]) => `<div class="st"><b>${i} ${fmt(r[k])}</b><span>${l}</span></div>`).join('');
+      const pf = r.profit;
+      form('profitBox').innerHTML = pf ? `<div><span>💵 دخل النجوم</span><b dir="ltr">$${fmt(pf.income)}</b></div><div><span>🧾 كلفة اللوحات</span><b dir="ltr">$${fmt(pf.cost)}</b></div><div class="${pf.profit >= 0 ? 'up' : 'down'}"><span>💰 الربح</span><b dir="ltr">$${fmt(pf.profit)}</b></div>` : '';
     });
     document.querySelectorAll('#statSeg button, #statSeg2 button').forEach((b) => (b.onclick = () => { haptic(); drawStats(b.dataset.range); }));
     drawStats('today');
+    // ---- money / engagement / proofs settings
+    ['fMoney', 'fEngage', 'fProof'].forEach((id) => { form(id).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/settings/set', { settings: vals(e.target) }); toast('💾 انحفظت'); refreshMe(); }); }; });
+    form('proofTest').onclick = (e) => busy(e.target, async () => { await api('admin/proofs/test'); toast('✅ انرسلت تجربة للقناة'); });
+    const bn = form('backupNow');
+    if (bn) bn.onclick = (e) => busy(e.target, async () => { const r = await api('admin/backup/now'); toast(r.text); });
+    form('expGo').onclick = (e) => busy(e.target, async () => { const r = await api('admin/users/export', { segment: form('expSeg').value }); toast(r.text); });
+    form('xferList').onclick = (e) => busy(e.target, async () => {
+      const r = await api('admin/transfers/list');
+      form('xferBox').innerHTML = `<div class="card balance-bar"><span>${fmt(r.total.n)} تحويل · ${fmt(r.total.amount)} نقطة</span><b>عمولات ${fmt(r.total.fee)}</b></div>`
+        + (r.transfers.map((t) => `<div class="row"><span><bdi>${esc(t.from)}</bdi> ← <bdi>${esc(t.to)}</bdi><small>${t.fromId} → ${t.toId} · ${ago(t.at)}</small></span><b>${fmt(t.amount)}</b></div>`).join('') || '<p class="muted">ماكو تحويلات.</p>');
+    });
+
+    // ---- charts (per day, one measure at a time)
+    let chM = 'users', chD = 30;
+    const CH_UNIT = { users: 'عضو جديد', refs: 'دعوة محسوبة', orders: 'طلب رشق', stars: 'نجمة', tasks: 'مهمة', joins: 'اشتراك ممول' };
+    const drawChart = () => busy(null, async () => {
+      document.querySelectorAll('#chMetric button').forEach((b) => b.classList.toggle('on', b.dataset.m === chM));
+      document.querySelectorAll('#chDays button').forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === chD));
+      const r = await api('admin/stats/series', { days: chD });
+      const vals2 = r.series[chM], total = vals2.reduce((a, b) => a + b, 0);
+      const half = Math.floor(vals2.length / 2), a = vals2.slice(0, half).reduce((x, y) => x + y, 0), b = vals2.slice(half).reduce((x, y) => x + y, 0);
+      const trend = a ? Math.round(((b - a) / a) * 100) : null;
+      form('chartBox').innerHTML = `<div class="ch-head"><b>${fmt(total)}</b><span>${CH_UNIT[chM]} · آخر ${chD} يوم</span>${trend != null ? `<em class="${trend >= 0 ? 'up' : 'down'}">${trend >= 0 ? '▲' : '▼'} ${Math.abs(trend)}%</em>` : ''}</div>`
+        + barChart(r.days.map((d) => d.slice(5)), vals2, CH_UNIT[chM]);
+    });
+    document.querySelectorAll('#chMetric button').forEach((b) => (b.onclick = () => { haptic(); chM = b.dataset.m; drawChart(); }));
+    document.querySelectorAll('#chDays button').forEach((b) => (b.onclick = () => { haptic(); chD = Number(b.dataset.d); drawChart(); }));
+    form('dCharts').addEventListener('toggle', (e) => { if (e.target.open) drawChart(); });
+
+    // ---- support tickets
+    const drawTickets = async () => {
+      const r = await api('admin/tickets/list');
+      const box = form('tkBox');
+      box.innerHTML = `<p class="muted" style="margin:0">${r.open} مفتوحة${r.rating ? ` · ⭐ ${r.rating.avg} من 5 (${r.rating.n} تقييم)` : ''} · تكدر ترد من البوت هم (/tickets)</p>`
+        + (r.tickets.map((k) => `<div class="ticket"><div class="row"><span><b>#${k.no}</b> · <bdi>${esc(k.user)}</bdi><small>${k.userId} · ${ago(k.updatedAt)}</small></span><span class="badge ${k.status === 'answered' ? 'qualified' : ''}">${k.status === 'open' ? '🔴 تنتظر' : '🟢 انرد'}</span></div>
+          <div class="thread">${k.messages.slice(-6).map((m) => `<div class="msg ${m.from === 'staff' ? 'staff' : 'mine'}">${esc(m.text)}<small>${ago(m.at)}</small></div>`).join('')}</div>
+          <form class="inner" style="padding:0" data-tk="${k.id}"><textarea name="text" placeholder="اكتب الرد…" style="min-height:54px"></textarea>
+          <div class="two"><button class="btn btn-primary btn-sm">↩️ رد</button><button type="button" class="btn btn-secondary btn-sm" data-tkc="${k.id}">✅ إغلاق</button></div></form></div>`).join('') || '<p class="muted">ماكو تذاكر مفتوحة 🎉</p>');
+      box.querySelectorAll('[data-tk]').forEach((f) => (f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/tickets/reply', { id: f.dataset.tk, text: f.text.value }); toast('✅ وصل الرد'); drawTickets(); }); }));
+      box.querySelectorAll('[data-tkc]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/tickets/close', { id: b.dataset.tkc }); toast('✅ انغلقت'); drawTickets(); })));
+    };
+    form('dTickets').addEventListener('toggle', (e) => { if (e.target.open) drawTickets().catch((err) => { form('tkBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
+
+    // ---- coupons
+    const drawCoupons = async () => {
+      const r = await api('admin/coupons/list');
+      const bot = me.refLink ? me.refLink.match(/t\.me\/([^/?]+)/) : null;
+      form('cpBox').innerHTML = r.coupons.map((k) => `<div class="row"><span><b dir="ltr">${esc(k.code)}</b> · ${k.type === 'points' ? `🎁 ${fmt(k.value)} نقطة` : `🔻 ${fmt(k.value)}%`}<small>${k.used}/${k.maxUses} استخدام${k.expiresAt ? ` · ينتهي ${new Date(k.expiresAt).toLocaleDateString('ar-IQ')}` : ''}${k.active ? '' : ' · ⛔ موقوف'}</small></span>
+        <span class="task-btns">${bot ? `<button class="btn btn-secondary btn-sm" data-ccopy="https://t.me/${bot[1]}?start=code_${esc(k.code)}">🔗</button>` : ''}<button class="btn btn-secondary btn-sm" data-ctog="${esc(k.code)}" data-a="${k.active ? 0 : 1}">${k.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-cdel="${esc(k.code)}">🗑</button></span></div>`).join('') || '<p class="muted">ماكو أكواد بعد.</p>';
+      form('cpBox').querySelectorAll('[data-ccopy]').forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.ccopy); toast('✅ انسخ رابط الكود: يفتح البوت ويستخدمه تلقائياً'); } catch (_) { toast(b.dataset.ccopy); } }));
+      form('cpBox').querySelectorAll('[data-ctog]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/coupons/toggle', { code: b.dataset.ctog, active: b.dataset.a === '1' }); drawCoupons(); })));
+      form('cpBox').querySelectorAll('[data-cdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/coupons/delete', { code: b.dataset.cdel }); drawCoupons(); })));
+    };
+    form('dCoupons').addEventListener('toggle', (e) => { if (e.target.open) drawCoupons().catch(() => {}); });
+    form('fCoupon').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('admin/coupons/create', vals(e.target)); toast(`✅ الكود: ${r.code}`); e.target.code.value = ''; drawCoupons(); }); };
+
+    // ---- audit log (owner)
+    const dAudit = form('dAudit');
+    if (dAudit) dAudit.addEventListener('toggle', async (e) => {
+      if (!e.target.open) return;
+      try {
+        const r = await api('admin/audit/list');
+        form('auditBox').innerHTML = r.items.map((a) => `<div class="row"><span><bdi>${esc(a.name)}</bdi> · <code>${esc(a.action)}</code><small>${ago(a.at)} · ${esc(Object.entries(a.detail || {}).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ').slice(0, 160))}</small></span></div>`).join('') || '<p class="muted">ماكو شي بعد.</p>';
+      } catch (err) { form('auditBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }
+    });
+
     form('fSet').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('admin/settings/set', { settings: vals(e.target) }); setTheme(r.settings.theme); toast('💾 انحفظت'); }); };
 
     form('fBc').onsubmit = (e) => {
       e.preventDefault();
       const test = e.submitter && e.submitter.name === 'test';
-      busy(e.submitter, async () => { await api('admin/broadcast/create', { text: e.target.text.value, test }); toast(test ? '🧪 وصلتك تجربة' : '📣 بدأت الإذاعة (تنرسل تدريجياً)'); if (!test) pageAdmin(); });
+      const f = e.target;
+      const body = { text: f.text.value, photo: f.photo.value, buttons: f.buttons.value, segment: f.segment.value, openBtn: f.openBtn.checked, scheduleAt: f.when.value ? new Date(f.when.value).getTime() : null, test };
+      busy(e.submitter, async () => {
+        const r = await api('admin/broadcast/create', body);
+        toast(test ? '🧪 وصلتك تجربة' : r.scheduled ? `⏰ انجدولت لـ ${fmt(r.total)} عضو` : `📣 بدت الإذاعة لـ ${fmt(r.total)} عضو`);
+        if (!test) pageAdmin();
+      });
     };
-    const stop = form('bcStop');
-    if (stop) stop.onclick = () => busy(stop, async () => { await api('admin/broadcast/stop'); pageAdmin(); });
+    const bcCount = () => busy(null, async () => { const r = await api('admin/broadcast/count', { segment: form('fBc').segment.value }); form('bcCount').textContent = `👥 توصل لـ ${fmt(r.count)} عضو`; });
+    form('fBc').segment.onchange = bcCount; bcCount();
+    $page.querySelectorAll('[data-bstop]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/broadcast/stop', { id: b.dataset.bstop }); pageAdmin(); })));
 
     if (owner) {
       const drawAdmins = async () => {

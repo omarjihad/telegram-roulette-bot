@@ -1,6 +1,7 @@
 // Rashq store ("الرشق"): members spend points on SMM services (members, views, reactions, boosts…).
 // Orders go to an SMM panel through the standard "API v2" (SMM8 by default; any v2 panel works).
-import { addPoints, baghdadDay, getSettings, nicePrice, oid, round3, setSettings } from './db.js';
+import { addPoints, baghdadDay, getSettings, isVip, nicePrice, oid, round3, setSettings } from './db.js';
+import { discountOf, starsView, vipView } from './money.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage } from './tg.js';
 import { notifyOwner, sendStaff, who } from './notify.js';
@@ -79,7 +80,15 @@ export async function prepareLink(env, service, raw) {
   if (!exists.ok) throw new ApiError(exists.error, 422, 'BAD_LINK');
   return { link: n.link, fixed: n.fixed || null, title: exists.title || null, kind };
 }
-const orderView = (o) => ({ id: String(o._id), service: o.serviceName, link: o.link, quantity: o.quantity, cost: o.cost, status: o.status, remains: o.remains ?? null, refunded: o.refunded || 0, at: new Date(o.createdAt).getTime() });
+// Not started yet (nothing delivered) → the member may ask to cancel it.
+const canCancel = (o) => o.status === 'processing' && !o.cancelAsked && !!o.providerOrderId && (o.remains == null || o.remains >= o.quantity);
+export const orderView = (o) => ({
+  id: String(o._id), serviceId: o.serviceId ? String(o.serviceId) : null, service: o.serviceName, link: o.link, quantity: o.quantity, cost: o.cost,
+  status: o.status, remains: o.remains ?? null, refunded: o.refunded || 0, discount: o.discount || 0, at: new Date(o.createdAt).getTime(),
+  canCancel: canCancel(o), cancelAsked: !!o.cancelAsked,
+});
+/** Orders a member may place a day (VIP get more). */
+export const dailyLimitOf = (user, s) => (isVip(user) ? Number(s.vip_store_limit) || 0 : Number(s.store_daily_limit) || 0);
 
 export function orderCost(service, quantity) {
   return Math.max(0.001, round3((quantity / 1000) * service.pointsPer1000));
@@ -120,8 +129,10 @@ export async function handleStore(x, path, body, user, s) {
         categories: CATEGORIES.filter((k) => services.some((v) => v.category === k)),
         services: services.map((v) => ({ ...serviceView(v), badge: badge(v) })),
         orders: orders.map(orderView),
-        dailyLimit: Number(s.store_daily_limit) || 0,
-        stars: { enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1 },
+        dailyLimit: dailyLimitOf(user, s),
+        discount: discountOf(user, s),
+        vip: vipView(s, user),
+        stars: starsView(s),
       };
     }
 
@@ -143,7 +154,7 @@ export async function handleStore(x, path, body, user, s) {
       }
       const { link } = await prepareLink(env, service, body.link);
 
-      const limit = Number(s.store_daily_limit) || 0;
+      const limit = dailyLimitOf(user, s);
       if (limit) {
         const today = await c.orders.countDocuments({ telegramId: user.telegramId, day: baghdadDay() });
         if (today >= limit) throw new ApiError(`وصلت حد الطلبات اليومي (${limit})، ارجع باچر`, 429, 'LIMIT');
@@ -152,14 +163,24 @@ export async function handleStore(x, path, body, user, s) {
         throw new ApiError('عندك طلب شغال على نفس الرابط بنفس الخدمة، انتظره يخلص', 409, 'DUPLICATE');
       }
 
-      const cost = orderCost(service, quantity);
+      // VIP and a discount code lower the price; the code is used up by this order.
+      const disc = discountOf(user, s);
+      const full = orderCost(service, quantity);
+      const cost = disc.total ? Math.max(0.001, round3(full * (1 - disc.total / 100))) : full;
+      if (disc.code) {
+        const used = await c.users.updateOne({ _id: user._id, 'mfCoupon.code': disc.codeName }, { $unset: { mfCoupon: '' } });
+        if (!used.modifiedCount) throw new ApiError('صار تغيير بالخصم، جرّب مرة ثانية', 409);
+      }
       // Take the points first (only if the balance covers it), then place the order.
       const paid = await c.users.updateOne({ _id: user._id, spinPoints: { $gte: cost } }, { $inc: { spinPoints: -cost } });
-      if (!paid.modifiedCount) throw new ApiError(`نقاطك ما تكفي: تحتاج ${cost} نقطة`, 402, 'NO_POINTS');
+      if (!paid.modifiedCount) {
+        if (disc.code) await c.users.updateOne({ _id: user._id }, { $set: { mfCoupon: user.mfCoupon } });
+        throw new ApiError(`نقاطك ما تكفي: تحتاج ${cost} نقطة`, 402, 'NO_POINTS');
+      }
       const t = new Date();
       const order = {
         telegramId: user.telegramId, serviceId: service._id, serviceName: service.name, providerServiceId: service.providerServiceId, panel: service.panel || 1,
-        link, quantity, cost, status: 'pending', providerOrderId: null, remains: null, refunded: 0, day: baghdadDay(), createdAt: t, updatedAt: t,
+        link, quantity, cost, full, discount: disc.total, coupon: disc.codeName, status: 'pending', providerOrderId: null, remains: null, refunded: 0, day: baghdadDay(), createdAt: t, updatedAt: t,
       };
       const { insertedId } = await c.orders.insertOne(order);
       await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `رشق: ${service.name} × ${quantity}`, createdAt: t });
@@ -169,12 +190,21 @@ export async function handleStore(x, path, body, user, s) {
         // No panel took it: give everything back.
         await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'failed', error: String(placed.error || 'unknown').slice(0, 200), refunded: cost, updatedAt: new Date() } });
         await addPoints(c, user.telegramId, cost, `استرجاع: ${service.name} (فشل الطلب)`);
+        // The discount code wasn't really used: give it back.
+        if (disc.code) await c.users.updateOne({ _id: user._id }, { $set: { mfCoupon: user.mfCoupon } });
         if (placed.busy) throw new ApiError('الرشق مشغول هسه ورجعت نقاطك، جرّب بعد شوية.', 503, 'PANEL_BUSY');
         throw new ApiError('ما انقبل الطلب ورجعت نقاطك. تأكد من الرابط (القناة لازم تكون عامة) وحاول مرة ثانية.', 422, 'PANEL_REFUSED');
       }
-      await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(placed.order), panel: placed.panel, providerServiceId: placed.providerServiceId, updatedAt: new Date() } });
-      await notifyOwner(env, c, 'orders', `⚡ <b>طلب رشق جديد</b>\n\n👤 ${who(user)}\n📦 ${escapeHtml(service.name)} × <b>${quantity.toLocaleString('en-US')}</b>\n🔗 ${escapeHtml(link)}\n💰 ${cost} نقطة · 🏪 ${escapeHtml(panelName(env, placed.panel))} (#${escapeHtml(placed.order)})`);
-      return { ok: true, cost, order: String(insertedId) };
+      await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'processing', providerOrderId: String(placed.order), panel: placed.panel, providerServiceId: placed.providerServiceId, usd: placed.usd, updatedAt: new Date() } });
+      await notifyOwner(env, c, 'orders', `⚡ <b>طلب رشق جديد</b>\n\n👤 ${who(user)}\n📦 ${escapeHtml(service.name)} × <b>${quantity.toLocaleString('en-US')}</b>\n🔗 ${escapeHtml(link)}\n💰 ${cost} نقطة${disc.total ? ` (خصم ${disc.total}%)` : ''} · 🏪 ${escapeHtml(panelName(env, placed.panel))} (#${escapeHtml(placed.order)})`);
+      return { ok: true, cost, full, discount: disc.total, order: String(insertedId) };
+    }
+
+    case 'store/cancel': {
+      // Only an order that hasn't started can be canceled, and only if the panel agrees.
+      const o = await c.orders.findOne({ _id: oid(body.id), telegramId: user.telegramId });
+      if (!o) throw new ApiError('الطلب غير موجود', 404);
+      return cancelOrder(x, o);
     }
 
     default:
@@ -183,11 +213,24 @@ export async function handleStore(x, path, body, user, s) {
 }
 
 
+/** Asks the panel to cancel an order that hasn't started; the cron then refunds it in full. */
+export async function cancelOrder({ env, c }, o) {
+  if (!canCancel(o)) throw new ApiError(o.cancelAsked ? 'طلبت إلغاءه من قبل، انتظر شوية' : 'الطلب بدا أو خلص، ما ينلغي', 409, 'NO_CANCEL');
+  let res = null;
+  try { res = await panel(env, 'cancel', { orders: String(o.providerOrderId) }, o.panel || 1); } catch { res = null; }
+  const row = Array.isArray(res) ? res.find((r) => String(r.order) === String(o.providerOrderId)) || res[0] : res;
+  const v = row && row.cancel;
+  const ok = !!row && !row.error && (v === 1 || v === true || v === '1' || (v != null && typeof v !== 'object' && v !== 0 && v !== '0') || row.success === true);
+  if (!ok) throw new ApiError('هاي الخدمة ما تقبل إلغاء، أو الطلب بدا ينفذ', 409, 'NO_CANCEL');
+  await c.orders.updateOne({ _id: o._id }, { $set: { cancelAsked: true, updatedAt: new Date(0) } }); // checked first on the next run
+  return { ok: true, text: '⏳ انطلب الإلغاء. أول ما اللوحة تأكده ترجعلك نقاطك كاملة ويوصلك إشعار.' };
+}
+
 // Where a service can be ordered: its saved routes (one per panel, filled by "جيب الخدمات"),
 // or for a service added by hand, just its own panel.
 function routesOf(service) {
   if (Array.isArray(service.routes) && service.routes.length) return service.routes;
-  return [{ panel: service.panel || 1, providerServiceId: service.providerServiceId, min: service.min, max: service.max }];
+  return [{ panel: service.panel || 1, providerServiceId: service.providerServiceId, providerRate: service.providerRate, min: service.min, max: service.max }];
 }
 
 /**
@@ -215,7 +258,8 @@ async function placeOrder(env, c, service, link, quantity, s) {
     }
     if (res && res.order) {
       dry.delete(r.panel);
-      return { order: res.order, panel: r.panel, providerServiceId: r.providerServiceId };
+      const rate = r.providerRate ?? service.providerRate ?? null;
+      return { order: res.order, panel: r.panel, providerServiceId: r.providerServiceId, usd: rate != null ? Math.round(((rate * quantity) / 1000) * 10000) / 10000 : null };
     }
     error = String((res && res.error) || 'unknown');
     if (NO_FUNDS.test(error)) {
@@ -254,6 +298,10 @@ const AUTO = [
   { key: 'boost', cat: 'تعزيزات', name: 'تعزيزات قناة (فتح الستوري)', test: (n) => /boost/.test(n) && !/private/.test(n) },
   { key: 'votes', cat: 'تصويت', name: 'تصويت على استفتاء', test: (n) => /vote|poll/.test(n) },
   { key: 'story', cat: 'ستوري', name: 'مشاهدات ستوري', test: (n) => /story/.test(n) && /view/.test(n) },
+  { key: 'members_arab', cat: 'أعضاء', name: 'أعضاء عرب 🇮🇶', test: (n) => /member|subscriber/.test(n) && /arab|iraq/.test(n) && !/premium|bot ?start/.test(n) },
+  { key: 'views_premium', cat: 'مشاهدات', name: 'مشاهدات من حسابات بريميوم ⭐', test: (n) => /view/.test(n) && /premium/.test(n) && !/story|auto|future/.test(n) },
+  { key: 'reactions_positive', cat: 'تفاعلات', name: 'تفاعلات إيجابية 👍❤️🔥', test: (n) => /reaction/.test(n) && /positive|👍|❤|🔥|like|heart|fire/.test(n) && !/negative|premium|story/.test(n) },
+  { key: 'story_reactions', cat: 'ستوري', name: 'تفاعلات ستوري', test: (n) => /story/.test(n) && /reaction|like/.test(n) },
   { key: 'botstart', cat: 'بوتات', name: 'ستارت للبوت', test: (n) => /bot ?start|start ?bot/.test(n) && !/premium|mini ?app/.test(n) },
 ];
 
@@ -313,7 +361,33 @@ export async function syncServices({ env, c }, { addNew = true } = {}) {
       added.push(g.name);
     }
   }
-  return { added, updated, scanned: lists.reduce((a, l) => a + (l ? l.length : 0), 0), panels: okPanels.map((n) => panelName(env, n)) };
+  const raised = await guardPrices(env, c, s);
+  return { added, updated, raised: raised.length, scanned: lists.reduce((a, l) => a + (l ? l.length : 0), 0), panels: okPanels.map((n) => panelName(env, n)) };
+}
+
+/**
+ * Margin protection: if a panel raised its price so a service's points no longer cover
+ * cost × price_guard, the price goes up to cost × price_multiplier and the admins are told.
+ * The cost is the dearest panel the order could go to (the fallback may cost more).
+ */
+export async function guardPrices(env, c, s) {
+  const guard = Number(s.price_guard) || 0;
+  if (guard <= 0) return [];
+  const mult = Math.max(guard, Number(s.price_multiplier) || 600);
+  const raised = [];
+  for (const v of await c.services.find({ active: true, pointsPer1000: { $gt: 0 } }).toArray()) {
+    const cost = Math.max(0, ...routesOf(v).map((r) => Number(r.providerRate) || 0));
+    if (!(cost > 0) || v.pointsPer1000 >= cost * guard) continue;
+    const price = nicePrice(cost * mult);
+    if (price <= v.pointsPer1000) continue;
+    await c.services.updateOne({ _id: v._id }, { $set: { pointsPer1000: price, updatedAt: new Date() } });
+    raised.push({ name: v.name, from: v.pointsPer1000, to: price, cost });
+  }
+  if (raised.length) {
+    await sendStaff(env, c, '🛡 <b>حماية الربح</b>\nاللوحة غلّت أسعار، فرفعت أسعار هالخدمات حتى ما تبيع بخسارة:\n\n'
+      + raised.map((r) => `• ${escapeHtml(r.name)}: ${r.from} ← <b>${r.to}</b> نقطة/1000 (كلفتك $${r.cost})`).join('\n'));
+  }
+  return raised;
 }
 
 // Once a day (cron): refresh the routes, so a service a panel removed is replaced on its own.
@@ -452,14 +526,18 @@ async function runPanelOrders(env, c, n) {
     }
     // Finished: move it out of "processing" once, then refund and notify.
     const refund = status === 'canceled' ? o.cost : status === 'partial' ? round3((o.cost * remains) / o.quantity) : 0;
-    const done = await c.orders.updateOne({ _id: o._id, status: 'processing' }, { $set: { status, remains, refunded: refund, updatedAt: new Date() } });
+    // A delivered order (fully or partly) goes to the proofs channel, if one is set.
+    const proof = status === 'completed' || (status === 'partial' && remains < o.quantity) ? 'pending' : null;
+    const done = await c.orders.updateOne({ _id: o._id, status: 'processing' }, { $set: { status, remains, refunded: refund, doneAt: new Date(), proof, updatedAt: new Date() } });
     if (!done.modifiedCount) continue;
     if (refund > 0) await addPoints(c, o.telegramId, refund, `استرجاع: ${o.serviceName}${status === 'partial' ? ' (جزئي)' : ''}`);
     const msg = status === 'completed'
       ? `✅ اكتمل طلبك: <b>${escapeHtml(o.serviceName)}</b> × ${o.quantity}`
       : status === 'partial'
         ? `⚠️ طلبك <b>${escapeHtml(o.serviceName)}</b> اكتمل جزئياً، ورجعتلك <b>${refund}</b> نقطة عن الباقي.`
-        : `❌ انلغى طلبك <b>${escapeHtml(o.serviceName)}</b> ورجعتلك <b>${refund}</b> نقطة.`;
+        : o.cancelAsked
+          ? `✅ انلغى طلبك <b>${escapeHtml(o.serviceName)}</b> مثل ما طلبت، ورجعتلك <b>${refund}</b> نقطة كاملة.`
+          : `❌ انلغى طلبك <b>${escapeHtml(o.serviceName)}</b> ورجعتلك <b>${refund}</b> نقطة.`;
     await sendMessage(env, c, o.telegramId, msg);
   }
 }

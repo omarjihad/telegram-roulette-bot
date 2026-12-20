@@ -1,10 +1,12 @@
 // Request router. Runs inside the Durable Object that keeps the MongoDB connection open.
 import { addPoints, cols, ensureIndexes } from './db.js';
-import { appUrl as fixAppUrl, verifyInitData, tg } from './tg.js';
+import { appUrl as fixAppUrl, verifyInitData } from './tg.js';
 import { ApiError, handleApi } from './api.js';
 import { handleAdmin } from './admin.js';
 import { handleUpdate, setupBot, webhookSecret } from './bot.js';
 import { dailyServiceSync, runOrders } from './store.js';
+import { runBroadcast } from './broadcast.js';
+import { runBackup, runOutreach, runProofs } from './extras.js';
 import { sendReports } from './notify.js';
 import { syncRefunds } from './stars.js';
 import { payWeeklyPrizes } from './rank.js';
@@ -48,12 +50,19 @@ export async function handle(request, env, db) {
 
     if (path === '/__cron') {
       if (!sameSecret(request.headers.get('x-cron-key'), await webhookSecret(env))) return new Response('forbidden', { status: 403 });
-      await runOrders(x).catch((e) => console.error('orders', e));
-      if (new Date().getUTCMinutes() === 7) await dailyServiceSync(x).catch((e) => console.error('sync', e));
-      await sendReports(env, c).catch((e) => console.error('reports', e));
-      if (new Date().getUTCMinutes() % 10 === 0) await syncRefunds(x).catch((e) => console.error('refunds', e));
-      await payWeeklyPrizes(env, c, await getSettings(c)).catch((e) => console.error('prizes', e));
-      await runBroadcast(x);
+      const job = url.searchParams.get('job') || 'main';
+      if (job === 'broadcast') await runBroadcast(x).catch((e) => console.error('broadcast', e));
+      else if (job === 'outreach') await runOutreach(x).catch((e) => console.error('outreach', e));
+      else if (job === 'proofs') {
+        await runProofs(x).catch((e) => console.error('proofs', e));
+        await runBackup(x).catch((e) => console.error('backup', e));
+      } else {
+        await runOrders(x).catch((e) => console.error('orders', e));
+        if (new Date().getUTCMinutes() === 7) await dailyServiceSync(x).catch((e) => console.error('sync', e));
+        await sendReports(env, c).catch((e) => console.error('reports', e));
+        if (new Date().getUTCMinutes() % 10 === 0) await syncRefunds(x).catch((e) => console.error('refunds', e));
+        await payWeeklyPrizes(env, c, await getSettings(c)).catch((e) => console.error('prizes', e));
+      }
       return new Response('ok');
     }
 
@@ -75,7 +84,7 @@ export async function handle(request, env, db) {
 }
 
 // Re-points the webhook when the bot starts listening to new update types, so nobody has to open /setup again.
-const WEBHOOK_LAYOUT = 'v6:support';
+const WEBHOOK_LAYOUT = 'v7:inline';
 let webhookChecked = false;
 async function ensureWebhook(env, c, origin) {
   if (webhookChecked || !/^https:\/\//.test(origin) || origin.includes('internal')) return;
@@ -84,30 +93,6 @@ async function ensureWebhook(env, c, origin) {
   if (doc && doc.webhook_layout === WEBHOOK_LAYOUT && doc.webhook_origin === origin) return;
   const r = await setupBot(env, origin).catch(() => null);
   if (r && r.webhook && r.webhook.ok) await c.settings.updateOne({ _id: 'main' }, { $set: { webhook_layout: WEBHOOK_LAYOUT, webhook_origin: origin } }, { upsert: true });
-}
-
-/** Every minute: send the next slice of a running broadcast. */
-async function runBroadcast({ env, c }) {
-  const b = await c.broadcasts.findOne({ status: 'running' });
-  if (!b) return;
-  // Free plan: ~50 outgoing requests per run, so 40 messages a minute. Raise BROADCAST_BATCH on a paid plan.
-  const batch = Math.min(Number(env.BROADCAST_BATCH) || 40, 900);
-  const users = await c.users.find({ telegramId: { $gt: b.cursor }, botBlocked: { $ne: true }, isBanned: { $ne: true } })
-    .sort({ telegramId: 1 }).limit(batch).project({ telegramId: 1 }).toArray();
-  if (!users.length) {
-    await c.broadcasts.updateOne({ _id: b._id }, { $set: { status: 'done' } });
-    if (b.createdBy) await tg(env, 'sendMessage', { chat_id: b.createdBy, text: `✅ خلصت الإذاعة: وصلت لـ ${b.sent} مستخدم، وفشلت ${b.failed}.` });
-    return;
-  }
-  const appUrl = fixAppUrl(env, null);
-  const sent = await Promise.all(users.map((u) => tg(env, 'sendMessage', {
-    chat_id: u.telegramId, text: b.text, parse_mode: 'HTML', disable_web_page_preview: true,
-    ...(appUrl ? { reply_markup: { inline_keyboard: [[{ text: '🚀 فتح البوت', web_app: { url: appUrl } }]] } } : {}),
-  })));
-  const blocked = users.filter((u, i) => !sent[i].ok && sent[i].error_code === 403).map((u) => u.telegramId);
-  const ok = sent.filter((r) => r.ok).length;
-  await c.broadcasts.updateOne({ _id: b._id }, { $set: { cursor: users[users.length - 1].telegramId }, $inc: { sent: ok, failed: users.length - ok } });
-  if (blocked.length) await c.users.updateMany({ telegramId: { $in: blocked } }, { $set: { botBlocked: true } });
 }
 
 export { addPoints };

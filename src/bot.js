@@ -5,6 +5,18 @@ import { appUrl as fixAppUrl, tg } from './tg.js';
 import { onPaid, onPreCheckout, onRefunded } from './stars.js';
 import { onFundLeave } from './fund.js';
 import { BOT_COMMANDS, handleChat } from './chat.js';
+import { onInlineQuery } from './share.js';
+
+// The bot's profile texts (BotFather → Edit Bot shows the same).
+const DESCRIPTION = `🚀 تمويل ورشق MF
+
+💰 اجمع نقاط ببلاش: مهام، دعوات، دخول يومي وعجلة حظ 🎡
+⚡ ارشق قناتك: أعضاء، مشاهدات، تفاعلات، تعزيزات وتصويت
+📈 مول قناتك بأعضاء حقيقيين يشتركون عن جد
+⭐ اشحن بالنجوم ويا بونص لحد 20%، أو صير VIP 👑
+
+اضغط ابدأ 👇`;
+const SHORT = '⚡ رشق تيليجرام بالنقاط المجانية: أعضاء، مشاهدات، تفاعلات + تمويل قنوات بأعضاء حقيقيين 📈';
 
 export async function webhookSecret(env) {
   if (env.WEBHOOK_SECRET) return env.WEBHOOK_SECRET;
@@ -22,6 +34,7 @@ export async function handleUpdate(x, update, appUrl) {
   if (update.message?.successful_payment) return onPaid(x, update.message);
   if (update.message?.refunded_payment) return onRefunded(x, update.message);
 
+  if (update.inline_query) return onInlineQuery(x, update.inline_query);
   if (update.callback_query) return handleChat(x, update, appUrl);
 
   if (update.message?.chat?.type === 'private' && update.message.from) {
@@ -64,11 +77,13 @@ export async function setupBot(env, origin) {
   results.webhook = await tg(env, 'setWebhook', {
     url: origin + '/tg',
     secret_token: await webhookSecret(env),
-    allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
+    allowed_updates: ['message', 'callback_query', 'inline_query', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
     drop_pending_updates: false,
   });
   results.menu = await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'فتح البوت', web_app: { url: appUrl } } });
   results.commands = await tg(env, 'setMyCommands', { commands: BOT_COMMANDS });
+  results.description = await tg(env, 'setMyDescription', { description: DESCRIPTION });
+  results.shortDescription = await tg(env, 'setMyShortDescription', { short_description: SHORT });
   results.me = await tg(env, 'getMe');
   return results;
 }

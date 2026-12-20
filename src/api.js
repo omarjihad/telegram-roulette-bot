@@ -1,11 +1,15 @@
 // Mini App API for members. Every call is signed with Telegram initData.
-import { addPoints, displayName, getSettings, isAdmin, ms, now, oid, round3, upsertUser } from './db.js';
+import { addPoints, displayName, getSettings, isAdmin, isVip, ms, now, oid, round3, upsertUser } from './db.js';
 import { chatUrl, missingForcedChats, newCaptcha, onNewUser, parseRefToken, qualifyReferral, refLink } from './logic.js';
 import { checkMember, userPhotoUrl } from './tg.js';
 import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
 import { handleFund, openCampaigns } from './fund.js';
 import { bonusState, checkBonus, earnedPoints, leaderboard, levelOf } from './rank.js';
+import { createVipInvoice, discountOf, redeemCoupon, vipView } from './money.js';
+import { claimGift, giftOf, spinWheel, transferHistory, transferPoints, transferPreview, transferState, wheelState } from './extras.js';
+import { myTickets, openTicket } from './tickets.js';
+import { prepareShare } from './share.js';
 
 const DAY = 24 * 3600 * 1000;
 export const TASK_TYPES = ['subscription', 'folder', 'link'];
@@ -70,6 +74,7 @@ export async function handleApi(x, path, body, auth) {
       return {
         gate: null,
         isAdmin: !!admin,
+        role: admin || null,
         user: { id: user.telegramId, name: displayName(user), firstName: user.firstName, username: user.username, photo: user.photoUrl || null, points: round3(user.spinPoints) },
         stats: { refs, tasks },
         daily: dailyState(user, s),
@@ -81,6 +86,12 @@ export async function handleApi(x, path, body, auth) {
         theme: s.theme || 'gold',
         support: s.support_user ? String(s.support_user).replace(/^@/, '') : null,
         orders: orders.map((o) => ({ service: o.serviceName, quantity: o.quantity, status: o.status, remains: o.remains ?? null, at: ms(o.createdAt) })),
+        vip: { enabled: s.vip_enabled === '1', active: isVip(user), until: user.vipUntil ? ms(user.vipUntil) : null },
+        discount: discountOf(user, s),
+        gift: giftOf(user),
+        wheel: (() => { const w = wheelState(user, s); return { enabled: w.enabled, left: w.left }; })(),
+        transfer: s.transfer_enabled === '1',
+        remind: !user.mfNoRemind,
       };
     }
 
@@ -105,15 +116,17 @@ export async function handleApi(x, path, body, auth) {
       const { user, s } = await requireUser(x, auth);
       const d = dailyState(user, s);
       if (!d.canClaim) throw new ApiError('استلمت جائزة اليوم، ارجع باچر', 409, 'ALREADY');
-      const reward = round3(d.rewards[d.day - 1] || 0);
+      // VIP members get the daily reward multiplied.
+      const mult = isVip(user) ? Math.max(1, Number(s.vip_daily_mult) || 1) : 1;
+      const reward = round3((d.rewards[d.day - 1] || 0) * mult);
       // Matching the old claim time stops two taps at once from paying twice.
       const r = await c.users.updateOne(
         { _id: user._id, dailyLastClaimAt: user.dailyLastClaimAt || null },
         { $set: { dailyStreakDay: d.day, dailyLastClaimAt: new Date() } },
       );
       if (!r.modifiedCount) throw new ApiError('استلمت جائزة اليوم، ارجع باچر', 409, 'ALREADY');
-      await addPoints(c, user.telegramId, reward, `الدخول اليومي - اليوم ${d.day}`);
-      return { ok: true, reward, day: d.day };
+      await addPoints(c, user.telegramId, reward, `الدخول اليومي - اليوم ${d.day}${mult > 1 ? ` (VIP ×${mult})` : ''}`);
+      return { ok: true, reward, day: d.day, mult };
     }
 
     case 'tasks': {
@@ -173,12 +186,13 @@ export async function handleApi(x, path, body, auth) {
     case 'referrals': {
       const { user, s } = await requireUser(x, auth);
       const me = user.telegramId;
-      const [q, p, earnedAgg, recent, top] = await Promise.all([
+      const [q, p, earnedAgg, recent, top, shareAgg] = await Promise.all([
         c.referrals.countDocuments({ referrerTelegramId: me, status: 'qualified' }),
         c.referrals.countDocuments({ referrerTelegramId: me, status: 'pending' }),
         c.referrals.aggregate([{ $match: { referrerTelegramId: me, status: 'qualified' } }, { $group: { _id: null, sum: { $sum: '$mfReward' } } }]).toArray(),
         c.referrals.find({ referrerTelegramId: me }).sort({ createdAt: -1 }).limit(20).toArray(),
         c.referrals.aggregate([{ $match: { status: 'qualified' } }, { $group: { _id: '$referrerTelegramId', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 10 }]).toArray(),
+        c.referrals.aggregate([{ $match: { referrerTelegramId: me, shareEarned: { $gt: 0 } } }, { $group: { _id: null, sum: { $sum: '$shareEarned' } } }]).toArray(),
       ]);
       const ids = [...new Set([...recent.map((r) => r.inviteeTelegramId), ...top.map((t) => t._id)])];
       const people = await c.users.find({ telegramId: { $in: ids } }).project({ telegramId: 1, username: 1, firstName: 1, lastName: 1 }).toArray();
@@ -187,6 +201,7 @@ export async function handleApi(x, path, body, auth) {
         link: refLink(env, user),
         reward: Number(s.referral_reward) || 0,
         qualified: q, pending: p, earned: round3(earnedAgg[0] ? earnedAgg[0].sum : 0),
+        share: Number(s.ref_share) || 0, shareEarned: round3(shareAgg[0] ? shareAgg[0].sum : 0),
         recent: recent.map((r) => ({ name: displayName(byId.get(r.inviteeTelegramId)), status: r.status === 'rejected' && r.revokedReason ? 'revoked' : r.status, at: ms(r.createdAt) })),
         top: top.map((t) => ({ name: displayName(byId.get(t._id)), n: t.n, me: t._id === me })),
       };
@@ -201,6 +216,7 @@ export async function handleApi(x, path, body, auth) {
     case 'fund':
     case 'fund/create':
     case 'fund/cancel':
+    case 'fund/stats':
     case 'fund/join': {
       const { user, s } = await requireUser(x, auth);
       const r = await handleFund(x, path, body, user, s);
@@ -222,9 +238,85 @@ export async function handleApi(x, path, body, auth) {
 
     case 'store':
     case 'store/check-link':
-    case 'store/order': {
+    case 'store/order':
+    case 'store/cancel': {
       const { user, s } = await requireUser(x, auth);
       return handleStore(x, path, body, user, s);
+    }
+
+    case 'store/reorder': {
+      // Same service, link and quantity as an old order (the member confirms before paying).
+      const { user } = await requireUser(x, auth);
+      const o = await c.orders.findOne({ _id: oid(body.id), telegramId: user.telegramId });
+      if (!o) throw new ApiError('الطلب غير موجود', 404);
+      const v = o.serviceId && (await c.services.findOne({ _id: o.serviceId, active: true }));
+      if (!v) throw new ApiError('هاي الخدمة ما متوفرة هسه، اختار غيرها', 404, 'NO_SERVICE');
+      const quantity = Math.min(v.max, Math.max(v.min, o.quantity));
+      return { service: String(v._id), name: v.name, link: o.link, quantity, price: round3(v.pointsPer1000) };
+    }
+
+    // ---------- money: VIP, codes
+    case 'vip': {
+      const { user, s } = await requireUser(x, auth);
+      return { vip: vipView(s, user) };
+    }
+    case 'vip/invoice': {
+      const { user, s } = await requireUser(x, auth);
+      return createVipInvoice(x, user, s);
+    }
+    case 'coupon/redeem': {
+      const { user } = await requireUser(x, auth);
+      return redeemCoupon(x, user, body.code);
+    }
+
+    // ---------- lucky wheel, gifts, reminders
+    case 'wheel': {
+      const { user, s } = await requireUser(x, auth);
+      return { wheel: wheelState(user, s) };
+    }
+    case 'wheel/spin': {
+      const { user, s } = await requireUser(x, auth);
+      return spinWheel(x, user, s);
+    }
+    case 'gift/claim': {
+      const { user } = await requireUser(x, auth);
+      return claimGift(x, user);
+    }
+    case 'remind': {
+      const { user } = await requireUser(x, auth);
+      await c.users.updateOne({ _id: user._id }, body.on ? { $unset: { mfNoRemind: '' } } : { $set: { mfNoRemind: true } });
+      return { ok: true, remind: !!body.on };
+    }
+
+    // ---------- send points to a friend
+    case 'transfer': {
+      const { user, s } = await requireUser(x, auth);
+      return { state: transferState(user, s), points: round3(user.spinPoints), history: await transferHistory(c, user) };
+    }
+    case 'transfer/check': {
+      const { user, s } = await requireUser(x, auth);
+      return transferPreview(x, user, s, body);
+    }
+    case 'transfer/send': {
+      const { user, s } = await requireUser(x, auth);
+      return transferPoints(x, user, s, body);
+    }
+
+    // ---------- support tickets
+    case 'support': {
+      const { user, s } = await requireUser(x, auth);
+      return { tickets: await myTickets(c, user), enabled: s.tickets_enabled === '1', support: s.support_user ? String(s.support_user).replace(/^@/, '') : null };
+    }
+    case 'support/open': {
+      const { user, s } = await requireUser(x, auth);
+      if (s.tickets_enabled !== '1') throw new ApiError('التذاكر متوقفة، راسل الدعم مباشرة', 403, 'CLOSED');
+      return openTicket(x, user, { text: body.text, ticketId: body.id });
+    }
+
+    // ---------- share card (Telegram's share sheet)
+    case 'share/prepare': {
+      const { user } = await requireUser(x, auth);
+      return prepareShare(x, user, String(body.kind || 'invite'));
     }
 
     default:

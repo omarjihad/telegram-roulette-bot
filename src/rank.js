@@ -26,9 +26,9 @@ export async function earnedPoints(c, user) {
     { $match: { telegramId: user.telegramId } },
     { $group: {
       _id: null,
-      plus: { $sum: { $cond: [{ $and: [{ $gt: ['$amount', 0] }, { $ne: [{ $substrCP: [{ $ifNull: ['$reason', ''] }, 0, 7] }, 'استرجاع'] }] }, '$amount', 0] } },
-      // Spending (رشق / تمويل) doesn't lower the level; taking points back (leaving a channel…) does.
-      minus: { $sum: { $cond: [{ $and: [{ $lt: ['$amount', 0] }, { $not: [{ $in: [{ $substrCP: [{ $ifNull: ['$reason', ''] }, 0, 4] }, ['رشق:', 'تموي']] }] }] }, '$amount', 0] } },
+      plus: { $sum: { $cond: [{ $and: [{ $gt: ['$amount', 0] }, { $not: [{ $in: [{ $substrCP: [{ $ifNull: ['$reason', ''] }, 0, 5] }, ['استرج', 'تحويل']] }] }] }, '$amount', 0] } },
+      // Spending (رشق / تمويل / تحويل) doesn't lower the level; taking points back (leaving a channel…) does.
+      minus: { $sum: { $cond: [{ $and: [{ $lt: ['$amount', 0] }, { $not: [{ $in: [{ $substrCP: [{ $ifNull: ['$reason', ''] }, 0, 4] }, ['رشق:', 'تموي', 'تحوي', 'عمول']] }] }] }, '$amount', 0] } },
     } },
   ]).toArray();
   const earned = round3(Math.max(0, r ? r.plus + r.minus : 0));
