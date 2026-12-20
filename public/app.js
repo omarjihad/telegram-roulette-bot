@@ -137,7 +137,8 @@
     if (t === 'tasks' && (tab !== 'tasks' || sub)) collectSub = sub || null;
     tab = t;
     drawNav();
-    ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin, top: pageTop, wheel: pageWheel }[t] || pageHome)();
+    ({ home: pageHome, tasks: pageTasks, store: pageStore, fund: pageFund, refs: pageRefs, history: pageHistory, admin: pageAdmin, top: pageTop, wheel: pageWheel, news: pageNews }[t] || pageHome)();
+    newsFab();
   }
 
   // ---------- colors: the admin picks the theme; remembered so the next open has no flash
@@ -169,6 +170,9 @@
         else if (sp === 'support') supportSheet();
         else if (sp === 'transfer') transferSheet();
         else if (sp === 'stars') { openStarsNext = true; go('store'); }
+        else if (sp === 'news') go('news');
+        // A new update this member hasn't seen: full screen, to the end.
+        if (me.whatsNew) newsViewer(me.whatsNew, { forced: true });
       }
       boot.done = true;
     } catch (e) {
@@ -252,6 +256,8 @@
       </section>
 
       ${me.gift ? `<button class="card gift-card" id="gift"><span class="gift-ic">🎁</span><span><b>عندك هدية ${fmt(me.gift.points)} نقطة!</b><small>أهلاً برجعتك 💛 استلمها قبل ما تنتهي</small></span><span class="pts-pill">استلم</span></button>` : ''}
+
+      ${me.news && me.news.latest && Date.now() - me.news.latest.at < 14 * 864e5 ? `<button class="card news-card" data-go="news"><span class="news-spark">🆕</span><span><b>${me.news.unseen ? 'تحديث جديد!' : 'آخر تحديث'} · ${esc(me.news.latest.title)}</b><small>شوف كل الإضافات الجديدة بالصور والشرح</small></span><span class="arrow">←</span></button>` : ''}
 
       <div class="tools">
         ${me.wheel && me.wheel.enabled ? `<button class="tool t-wheel" data-go="wheel"><i>🎡</i>عجلة الحظ${me.wheel.left ? '<em></em>' : ''}</button>` : ''}
@@ -380,11 +386,12 @@
         ${card('daily', 'daily', 'الدخول اليومي', d.canClaim ? 'جائزتك جاهزة 🎁' : 'استلمتها اليوم ✅', 0, 't-orange')}
         ${card('stars', 'stars', 'شحن بالنجوم', 'تنضاف فوراً', 0, 't-gold')}
         ${card('history', 'history', 'سجل النقاط', 'كل حركات رصيدك', 0, 't-green')}
-      </div>`);
+      </div>
+      <button class="card news-card" data-cs="news"><span class="news-spark">🆕</span><span><b>شنو الجديد بالبوت؟</b><small>كل الميزات الجديدة وشلون تربح منها أكثر</small></span><span class="arrow">←</span></button>`);
     $page.querySelectorAll('[data-cs]').forEach((b) => (b.onclick = async () => {
       haptic();
       const k = b.dataset.cs;
-      if (k === 'refs' || k === 'history') return go(k);
+      if (k === 'refs' || k === 'history' || k === 'news') return go(k);
       if (k === 'stars') {
         try { const st = await api('store'); if (st.stars && st.stars.enabled) starsSheet(st.stars); else toast('الشحن بالنجوم متوقف حالياً', true); } catch (e) { toast(e.message, true); }
         return;
@@ -477,8 +484,8 @@
     if (!d.categories.includes(storeCat)) storeCat = d.categories[0] || null;
     const svcCard = (v) => {
       const b = BADGE[v.badge];
-      return `<button class="svc ${v.badge === 'popular' ? 'svc-hot' : ''}" data-svc="${v.id}">
-        ${b ? `<span class="svc-badge ${b[1]}">${b[0]}</span>` : ''}
+      return `<button class="svc ${v.badge === 'popular' ? 'svc-hot' : ''} ${v.vipOnly ? 'svc-vip' : ''}" data-svc="${v.id}">
+        ${v.vipOnly ? '<span class="svc-badge vip">👑 حصري VIP</span>' : b ? `<span class="svc-badge ${b[1]}">${b[0]}</span>` : ''}
         <span class="svc-ic">${CAT_ICON[v.category] || '✨'}</span>
         <span class="svc-main"><strong>${esc(v.name)}</strong>
           <span class="svc-chips">${v.desc ? `<span>${esc(v.desc)}</span>` : ''}<span>🔢 ${fmt(v.min)} – ${fmt(v.max)}</span></span></span>
@@ -511,7 +518,12 @@
       ${d.stars && d.stars.enabled ? `<button class="card promo promo-stars" id="starsBtn"><img class="promo-img" src="/icons/stars.svg" alt=""><span><b>نقاطك ما تكفي؟</b><small>اشحن بالنجوم وتنضاف فوراً</small></span><span class="pts-pill">اشحن</span></button>` : ''}
       <div class="card"><div class="card-head"><b>📦 طلباتي</b></div>${ordersHtml}</div>`);
     const byId = Object.fromEntries(d.services.map((v) => [v.id, v]));
-    const bindSvc = () => $page.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { haptic(); orderSheet(byId[b.dataset.svc], d); }));
+    const bindSvc = () => $page.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => {
+      haptic();
+      const v = byId[b.dataset.svc];
+      if (v.vipOnly && !(d.vip && d.vip.active)) { toast('💎 هاي الخدمة حصرية لأعضاء VIP'); return vipSheet(); }
+      orderSheet(v, d);
+    }));
     bindSvc();
     // Search and categories only redraw the list, so typing stays smooth.
     const box = document.getElementById('svcList');
@@ -621,12 +633,13 @@
   function starsSheet(st) {
     const packs = (st.packs || []).filter((p) => p.stars >= st.min);
     const quick = packs.length ? packs.map((p) => p.stars) : [10, 50, 100, 500, 1000].filter((n) => n >= st.min);
-    const bonusOf = (n) => { let b = 0; for (const p of packs) if (n >= p.stars) b = p.bonus; return b; };
+    const bonusOf = (n) => { let b = 0; for (const p of packs) if (n >= p.stars) b = p.packBonus ?? p.bonus; return Math.min(200, b + (st.vipBonus || 0)); };
     const wrap = document.createElement('div');
     wrap.className = 'sheet-wrap'; sfx.play('open');
     wrap.innerHTML = `<div class="sheet">
       <div class="sheet-head"><strong>⭐ اشحن نقاط بالنجوم</strong><button class="x" data-x>✕</button></div>
       <p class="muted" style="margin:0">اكتب شكد نجمة تريد تشحن. كل نجمة = ${fmt(st.rate)} نقطة، وتنضاف فوراً.</p>
+      ${st.vipBonus ? `<div class="card disc-card">👑 انت VIP: عندك بونص +${st.vipBonus}% زيادة على كل شحن (محسوب بالأرقام)</div>` : st.vipOffer ? `<button class="card promo" data-vip><span style="font-size:24px">👑</span><span><b>+${st.vipOffer}% بونص على كل شحن</b><small>للـ VIP، فوك بونص الباقات</small></span><span class="arrow">←</span></button>` : ''}
       <label class="field">عدد النجوم<input id="sN" type="number" inputmode="numeric" min="${st.min}" max="10000" value="${quick.includes(100) ? 100 : st.min}" style="font-size:22px;font-weight:900;text-align:center"></label>
       ${packs.length ? `<div class="packs">${packs.map((p) => `<button class="pack ${p.bonus >= 15 ? 'pack-hot' : ''}" data-n="${p.stars}">${p.bonus ? `<em>+${p.bonus}%</em>` : ''}<b>⭐ ${fmt(p.stars)}</b><small>${fmt(p.points)} نقطة</small></button>`).join('')}</div>`
         : `<div class="chips">${quick.map((n) => `<button class="chip-btn" data-n="${n}">⭐ ${fmt(n)}</button>`).join('')}</div>`}
@@ -648,6 +661,7 @@
     };
     inp.oninput = upd;
     wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { haptic(); inp.value = b.dataset.n; upd(); }));
+    const vp = wrap.querySelector('[data-vip]'); if (vp) vp.onclick = () => { close(); vipSheet(); };
     upd();
     go.onclick = async () => {
       const n = Math.floor(Number(inp.value));
@@ -720,7 +734,8 @@
       <div class="chips"><button class="chip-btn ${fundTab === 'earn' ? 'on' : ''}" data-ft="earn">💰 اشترك واربح</button><button class="chip-btn ${fundTab === 'make' ? 'on' : ''}" data-ft="make">📈 موّل قناتك</button></div>`;
     if (!cfg.enabled) return render(head + '<div class="card">⛔ التمويل متوقف حالياً.</div>');
     if (fundTab === 'earn') {
-      render(head + `<p class="muted" style="margin:0">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(cfg.reward)} نقطة. إذا طلعت من القناة تنخصم.</p>
+      render(head + `<p class="muted" style="margin:0">اشترك بالقناة، ارجع اضغط تحقق، وتنضافلك ${fmt(cfg.reward)} نقطة${cfg.vip && cfg.reward > cfg.baseReward ? ' <b class="gold">(👑 VIP)</b>' : ''}. إذا طلعت من القناة تنخصم.</p>
+        ${cfg.offer && cfg.offer.earn ? `<button class="card promo" data-vip><span style="font-size:24px">👑</span><span><b>اربح +${cfg.offer.earn}% من كل قناة</b><small>VIP ياخذ نقاط أكثر من المهام والتمويل</small></span><span class="arrow">←</span></button>` : ''}
         ${fundOne(d.open)}`);
       bindJoins(d.open, pageFund);
     } else {
@@ -728,6 +743,7 @@
       render(head + `
         <div class="card balance-bar"><span>رصيدك</span><b>${fmt(d.points)} نقطة</b></div>
         <div class="card"><h3>📈 طلب تمويل جديد</h3>
+          ${cfg.off ? `<div class="disc-card" style="margin-bottom:8px">👑 خصم VIP ${cfg.off}%: بدل ${fmt(cfg.basePrice)} تدفع ${fmt(cfg.price)} للعضو</div>` : cfg.offer && cfg.offer.off ? `<button type="button" class="card promo" data-vip style="margin-bottom:8px"><span style="font-size:22px">👑</span><span><b>موّل بخصم ${cfg.offer.off}%</b><small>للـ VIP</small></span><span class="arrow">←</span></button>` : ''}
           <p class="muted" style="margin:0 0 10px;line-height:1.8">كل عضو بـ <b class="gold">${fmt(cfg.price)}</b> نقطة (${fmt(cfg.price * 1000)} للألف).<br>1️⃣ ضيف <b dir="ltr">${esc(bot)}</b> أدمن بقناتك (حتى يتأكد من المشتركين)<br>2️⃣ القناة لازم تكون عامة</p>
           <form id="fMake" class="inner" style="padding:0">
             <label class="field">قناتك<input name="chat" placeholder="@channel" dir="ltr"></label>
@@ -767,6 +783,7 @@
       }));
     }
     $page.querySelectorAll('[data-ft]').forEach((b) => (b.onclick = () => { haptic(); fundTab = b.dataset.ft; pageFund(); }));
+    $page.querySelectorAll('[data-vip]').forEach((b) => (b.onclick = () => { haptic(); vipSheet(); }));
   }
 
   // ---------- shared bottom sheet
@@ -827,10 +844,24 @@
     let v;
     try { v = (await api('vip')).vip; } catch (e) { return toast(e.message, true); }
     if (!v.enabled) return toast('اشتراك VIP متوقف حالياً', true);
-    const perks = [['🔻', `خصم ${v.perks.discount}% على كل الرشق`], ['🔥', `الدخول اليومي ×${v.perks.daily}`], ['⚡', `${v.perks.orders} طلب رشق باليوم`], ['🎡', `${v.perks.spins} لفات عجلة باليوم`], ['👑', 'شارة VIP جنب اسمك']];
+    const P = v.perks;
+    const perks = [
+      P.gift ? ['🎁', `هدية ${fmt(P.gift)} نقطة فوراً`, 'تنضاف أول ما تشترك، وكل شهر يتجدد'] : null,
+      ['🔻', `خصم ${P.discount}% على كل الرشق`, 'كل طلب أرخص، ويجتمع ويا أكواد الخصم'],
+      P.earn ? ['💰', `+${P.earn}% نقاط من المهام والتمويل`, 'كل قناة تشترك بيها تاخذ أكثر'] : null,
+      P.stars ? ['⭐', `بونص +${P.stars}% على شحن النجوم`, 'فوك بونص الباقات'] : null,
+      P.fund ? ['📈', `خصم ${P.fund}% على تمويل قناتك`, 'أعضاء حقيقيين بسعر أقل'] : null,
+      ['🔥', `الدخول اليومي ×${P.daily}`, ''],
+      P.goldWheel ? ['🎡', `العجلة الذهبية · ${P.spins} لفات باليوم`, 'جوائز أعلى بكثير من العجلة العادية'] : ['🎡', `${P.spins} لفات عجلة باليوم`, ''],
+      ['💸', P.fee ? `تحويل بعمولة ${fmt(P.fee)} بس` : 'تحويل نقاط بلا عمولة', P.xferMax ? `لحد ${fmt(P.xferMax)} نقطة باليوم` : ''],
+      ['💎', 'خدمات رشق حصرية', 'خدمات ما يشوفها غير VIP'],
+      ['⚡', `${P.orders} طلب رشق باليوم`, ''],
+      ['🎧', 'دعم بأولوية', 'تذكرتك توصل أول وحدة للإدارة'],
+      ['👑', 'شارة VIP جنب اسمك', ''],
+    ].filter(Boolean);
     const sh = openSheet('👑 اشتراك VIP', `
       <div class="vip-hero"><span class="vip-crown">👑</span><b>${v.active ? 'انت VIP 💛' : 'صير VIP'}</b><small>${v.active ? `فعال لحد ${new Date(v.until).toLocaleDateString('ar-IQ')} · يتجدد تلقائياً` : `${fmt(v.price)} ⭐ بالشهر · تلغيه بأي وقت`}</small></div>
-      <div class="perks">${perks.map(([i, t]) => `<div><i>${i}</i>${esc(t)}</div>`).join('')}</div>
+      <div class="perks">${perks.map(([i, t, d]) => `<div><i>${i}</i><span>${esc(t)}${d ? `<small>${esc(d)}</small>` : ''}</span></div>`).join('')}</div>
       ${v.active ? '<p class="muted" style="margin:0;text-align:center">تلغي التجديد من إعدادات تيليجرام ← النجوم ← الاشتراكات.</p>' : `<button class="btn btn-primary vip-btn" id="vGo">👑 اشترك بـ ${fmt(v.price)} ⭐</button>`}`);
     const b = sh.$('#vGo');
     if (b) b.onclick = async () => {
@@ -875,6 +906,7 @@
     }
     const sh = openSheet('🔁 تحويل نقاط لصديق', `
       <div class="grid3"><div class="num"><strong>${fmt(d.points)}</strong><span>رصيدك</span></div><div class="num"><strong>${fmt(st.left)}</strong><span>باقي اليوم</span></div><div class="num"><strong>${fmt(st.fee)}</strong><span>العمولة</span></div></div>
+      ${st.vip ? `<div class="disc-card">👑 انت VIP: ${st.fee ? `عمولة ${fmt(st.fee)} بس` : 'بلا عمولة'}${st.max ? ` ولحد ${fmt(st.max)} نقطة باليوم` : ''}</div>` : ''}
       <label class="field">يوزر صديقك أو الآيدي<input id="tTo" dir="ltr" placeholder="@username" autocomplete="off"></label>
       <p class="link-state" id="tWho"></p>
       <label class="field">كم نقطة؟<input id="tAmt" type="number" inputmode="decimal" step="0.01" min="0.01" max="${st.left}"></label>
@@ -955,6 +987,92 @@
 
   // ---------- 🎡 lucky wheel
   let wheelAngle = 0;
+  // ---------- 🆕 what's new
+  const dayStr = (t) => new Date(t).toLocaleDateString('ar-IQ', { year: 'numeric', month: 'long', day: 'numeric' });
+  /** Full-screen slides. forced: the new update on open; no close until the last slide. */
+  function newsViewer(u, { forced = false } = {}) {
+    if (document.querySelector('.news-wrap')) return;
+    const n = u.slides.length;
+    let i = 0;
+    const wrap = document.createElement('div');
+    wrap.className = 'news-wrap';
+    wrap.innerHTML = `<div class="news">
+      <div class="news-bars">${u.slides.map(() => '<span><i></i></span>').join('')}</div>
+      <div class="news-top"><span class="news-tag">🆕 ${forced ? 'تحديث جديد' : 'التحديثات'}</span><b>${esc(u.title)}</b>${forced ? '' : '<button class="x" data-x>✕</button>'}</div>
+      <div class="news-view"><div class="news-track">${u.slides.map((s, k) => `<section class="news-slide" data-k="${k}">
+        ${s.img ? `<div class="news-img"><img src="${esc(s.img)}" alt="" loading="${k < 2 ? 'eager' : 'lazy'}"></div>` : `<div class="news-img news-noimg"><span>${esc(s.icon || '✨')}</span></div>`}
+        <div class="news-body"><span class="news-num">${k + 1} / ${n}</span><h2>${s.icon ? `<i>${esc(s.icon)}</i>` : ''}${esc(s.title)}</h2><p>${esc(s.text)}</p></div>
+      </section>`).join('')}</div></div>
+      <div class="news-nav"><button class="btn btn-secondary" id="nwPrev">→</button><button class="btn btn-primary" id="nwNext"></button></div>
+    </div>`;
+    document.body.appendChild(wrap);
+    document.body.classList.add('no-scroll');
+    sfx.play('open');
+    const track = wrap.querySelector('.news-track'), prev = wrap.querySelector('#nwPrev'), next = wrap.querySelector('#nwNext');
+    const bars = [...wrap.querySelectorAll('.news-bars i')];
+    const close = () => { wrap.classList.add('out'); document.body.classList.remove('no-scroll'); setTimeout(() => wrap.remove(), 250); };
+    const show = (k) => {
+      i = Math.max(0, Math.min(n - 1, k));
+      track.style.transform = `translateX(${i * 100}%)`; // RTL: the next slide comes from the left
+      bars.forEach((b, j) => (b.style.width = j <= i ? '100%' : '0'));
+      prev.style.visibility = i ? 'visible' : 'hidden';
+      next.textContent = i < n - 1 ? `التالي (${i + 2}/${n}) ←` : forced ? '🚀 يلا نبدي' : '✅ تمام';
+      next.classList.toggle('news-last', i === n - 1);
+      const body = track.children[i].querySelector('.news-body'); if (body) body.scrollTop = 0;
+    };
+    const finish = async () => {
+      notify('success'); close();
+      if (forced || u.isNew) {
+        try { await api('updates/seen'); } catch (_) {}
+        if (me) { me.whatsNew = null; if (me.news) me.news.unseen = 0; }
+        if (tab === 'home' || tab === 'news') go(tab); else newsFab();
+      }
+    };
+    next.onclick = () => { haptic(); if (i < n - 1) show(i + 1); else finish(); };
+    prev.onclick = () => { haptic(); show(i - 1); };
+    wrap.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) { haptic(); close(); } });
+    // Swipe: left → next (RTL), right → back.
+    let x0 = null, y0 = 0;
+    track.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    track.addEventListener('touchend', (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+      if (Math.abs(dx) < 45 || Math.abs(dy) > Math.abs(dx)) return;
+      haptic(); if (dx < 0) { if (i < n - 1) show(i + 1); } else show(i - 1);
+    });
+    show(0);
+  }
+
+  async function pageNews() {
+    render(`${backBtn()}<h1 class="page-title">🆕 التحديثات</h1><div class="loader"><span></span></div>`);
+    let list;
+    try { list = (await api('updates')).updates; } catch (e) { return render(`${backBtn()}<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`); }
+    if (tab !== 'news') return;
+    const cover = (u) => (u.slides.find((s) => s.img) || {}).img;
+    render(`${backBtn()}<h1 class="page-title">🆕 التحديثات</h1><p class="page-sub">كل شي جديد ضفناه للبوت، بالصور والشرح.</p>
+      ${list.length ? list.map((u, k) => `<button class="card upd ${k === 0 ? 'upd-latest' : ''}" data-u="${k}">
+        ${cover(u) ? `<span class="upd-cover"><img src="${esc(cover(u))}" alt="" loading="lazy"></span>` : ''}
+        <span class="upd-meta">${u.isNew ? '<em class="upd-new">جديد</em>' : k === 0 ? '<em class="upd-last">آخر تحديث</em>' : ''}<b>${esc(u.title)}</b>
+          <small>📅 ${dayStr(u.at)} · ${u.slides.length} شرائح</small>
+          <span class="upd-icons">${u.slides.map((s) => esc(s.icon || '•')).join(' ')}</span></span>
+        <span class="upd-go">شوف ←</span></button>`).join('') : '<div class="empty"><b>🆕</b>ماكو تحديثات بعد</div>'}`);
+    $page.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => { haptic(); newsViewer(list[Number(b.dataset.u)]); }));
+  }
+
+  /** The small 🆕 button that floats on every page (not home: it has its own). */
+  function newsFab() {
+    let f = document.getElementById('newsFab');
+    const show = me && me.news && me.news.latest && !['home', 'news', 'admin'].includes(tab);
+    if (!show) { if (f) f.remove(); return; }
+    if (!f) {
+      f = document.createElement('button');
+      f.id = 'newsFab'; f.className = 'news-fab'; f.setAttribute('aria-label', 'التحديثات');
+      f.onclick = () => { haptic(); go('news'); };
+      document.body.appendChild(f);
+    }
+    f.innerHTML = `🆕<span>الجديد</span>${me.news.unseen ? '<em></em>' : ''}`;
+  }
+
   async function pageWheel() {
     render(`${backBtn()}<h1 class="page-title">🎡 عجلة الحظ</h1><div class="loader"><span></span></div>`);
     let w;
@@ -969,14 +1087,15 @@
         <text x="${tx}" y="${ty}" transform="rotate(${a0 + seg / 2} ${tx} ${ty})" text-anchor="middle" dominant-baseline="middle">${fmt(p.points)}</text>`;
     }).join('');
     const bulbs = Array.from({ length: 24 }, (_, i) => { const [x, y] = pt(i * 15, R + 6); return `<circle cx="${x}" cy="${y}" r="3" class="bulb ${i % 2 ? 'b2' : ''}"/>`; }).join('');
-    render(`${backBtn()}<h1 class="page-title">🎡 عجلة الحظ</h1>
+    render(`${backBtn()}<h1 class="page-title">${w.gold ? '👑 العجلة الذهبية' : '🎡 عجلة الحظ'}</h1>
       <p class="page-sub">لفة مجانية كل يوم${w.max > 1 ? ` · انت VIP 👑 عندك ${w.max} لفات` : ''}. الجوائز تنضاف فوراً لرصيدك.</p>
-      <div class="wheel-box">
+      <div class="wheel-box ${w.gold ? 'gold-wheel' : ''}">
         <div class="wheel-ptr"></div>
         <svg class="wheel" id="wheel" viewBox="0 0 300 300" style="transform:rotate(${wheelAngle}deg)"><circle cx="150" cy="150" r="148" class="wrim"/>${slices}${bulbs}<circle cx="150" cy="150" r="24" class="whub"/><text x="150" y="151" text-anchor="middle" dominant-baseline="middle" class="whub-t">MF</text></svg>
       </div>
       <button class="btn btn-primary wheel-go" id="spin" ${w.left ? '' : 'disabled'}>${w.left ? `🎡 لف العجلة (${w.left})` : '✅ لفيت اليوم · ارجع باچر'}</button>
-      ${!w.vip && !w.left ? '<button class="card promo" id="toVip"><span style="font-size:28px">👑</span><span><b>تريد لفات زيادة؟</b><small>VIP ياخذ أكثر من لفة كل يوم</small></span><span class="arrow">←</span></button>' : ''}
+      ${!w.vip && w.goldOffer ? `<button class="card promo" id="toVip"><span style="font-size:28px">👑</span><span><b>العجلة الذهبية: جوائز لحد ${fmt(w.goldOffer)} نقطة</b><small>VIP يلف العجلة الذهبية وياخذ أكثر من لفة كل يوم</small></span><span class="arrow">←</span></button>`
+        : !w.vip && !w.left ? '<button class="card promo" id="toVip"><span style="font-size:28px">👑</span><span><b>تريد لفات زيادة؟</b><small>VIP ياخذ أكثر من لفة كل يوم</small></span><span class="arrow">←</span></button>' : ''}
       <div class="card"><h3>🎁 الجوائز</h3><div class="chips">${w.prizes.map((p) => `<span class="chip-btn" style="cursor:default">${fmt(p.points)} نقطة · ${p.chance}%</span>`).join('')}</div></div>`);
     const tv = document.getElementById('toVip'); if (tv) tv.onclick = vipSheet;
     const b = document.getElementById('spin');
@@ -994,7 +1113,7 @@
         const tick = setInterval(() => sfx.play('tap'), 140);
         setTimeout(async () => {
           clearInterval(tick);
-          if (r.points > 0) { notify('success'); winPopup({ reward: r.points, text: 'من عجلة الحظ 🎡' }); } else toast('😅 هالمرة ماكو حظ، جرّب باچر');
+          if (r.points > 0) { notify('success'); winPopup({ reward: r.points, text: r.gold ? 'من العجلة الذهبية 👑' : 'من عجلة الحظ 🎡' }); } else toast('😅 هالمرة ماكو حظ، جرّب باچر');
           await refreshMe(); if (tab === 'wheel') pageWheel();
         }, 4300);
       } catch (e) { notify('error'); toast(e.message, true); }
@@ -1264,6 +1383,8 @@
         ${(bc.list || []).filter((b) => b.status === 'running' || b.status === 'scheduled').map((b) => `<div class="row"><span>${b.status === 'running' ? `⏳ شغالة · ${b.sent}/${b.total || '?'}` : `⏰ مجدولة ${new Date(b.scheduleAt).toLocaleString('ar-IQ')}`}<small>${esc(b.text || b.kind)}</small></span><button class="btn btn-danger btn-sm" data-bstop="${b.id}">⛔</button></div>`).join('')}
       </div></details>
 
+      <details class="card" id="dNews"><summary>🆕 التحديثات (صفحة الجديد)</summary><div class="inner" id="newsBox"><p class="muted">افتحها حتى تنحمل…</p></div></details>
+
       <details class="card"><summary>👑 VIP والنجوم والعمولة</summary><div class="inner">
         <form id="fMoney" class="inner" style="padding:0">
           <div class="two">
@@ -1273,7 +1394,15 @@
             <label class="field">مضاعف الدخول اليومي<input name="vip_daily_mult" type="number" step="0.1" value="${esc(s.vip_daily_mult)}"></label>
             <label class="field">طلبات رشق باليوم لـ VIP<input name="vip_store_limit" type="number" value="${esc(s.vip_store_limit)}"></label>
             <label class="field">لفات العجلة لـ VIP<input name="vip_wheel_spins" type="number" value="${esc(s.vip_wheel_spins)}"></label>
+            <label class="field">🎁 هدية الاشتراك (نقاط كل شهر)<input name="vip_gift" type="number" step="0.01" value="${esc(s.vip_gift)}"></label>
+            <label class="field">💰 نقاط زيادة من المهام والتمويل %<input name="vip_earn_bonus" type="number" value="${esc(s.vip_earn_bonus)}"></label>
+            <label class="field">⭐ بونص شحن النجوم لـ VIP %<input name="vip_stars_bonus" type="number" value="${esc(s.vip_stars_bonus)}"></label>
+            <label class="field">📈 خصم التمويل لـ VIP %<input name="vip_fund_discount" type="number" value="${esc(s.vip_fund_discount)}"></label>
+            <label class="field">💸 عمولة التحويل لـ VIP<input name="vip_transfer_fee" type="number" step="0.01" value="${esc(s.vip_transfer_fee)}"></label>
+            <label class="field">💸 حد التحويل اليومي لـ VIP<input name="vip_transfer_max" type="number" value="${esc(s.vip_transfer_max)}"></label>
           </div>
+          <label class="field">👑 جوائز العجلة الذهبية (نقاط:وزن، فارغ = العادية)<input name="vip_wheel_prizes" dir="ltr" value="${esc(s.vip_wheel_prizes)}"></label>
+          <p class="muted" style="margin:-4px 0 0;font-size:12px">💎 الخدمات الحصرية: من الرشق ← خدمات المتجر، زر 👑 بكل خدمة. وتذاكر VIP توصلك مكتوب عليها أولوية وتطلع أول القائمة.</p>
           <label class="field">⭐ باقات النجوم (نجوم:بونص%)<input name="stars_packs" dir="ltr" value="${esc(s.stars_packs)}"></label>
           <div class="two">
             <label class="field">💸 عمولة الداعي من الشحن %<input name="ref_share" type="number" step="0.1" value="${esc(s.ref_share)}"></label>
@@ -1367,7 +1496,7 @@
         <h3 style="margin:8px 0 0">خدمات المتجر (${sv.services.length})</h3>
         ${sv.services.length ? '<p class="muted" style="margin:0">اكتب سعر كل خدمة بالنقاط لكل 1000 بالمربع، وتنحفظ وتشتغل لحالها.</p>' : ''}
         ${sv.services.map((v) => `<div class="row"><span><bdi>${esc(v.name)}</bdi><small>${esc(v.category)}${v.routes && v.routes.length > 1 ? ' · ' + v.routes.map((r, i) => `${i ? 'احتياط ' : ''}${esc(r.name)} $${r.rate ?? '?'}`).join(' ← ') : pName(v.panel) + ` · كلفتك $${v.providerRate ?? '?'}/1000`} · ${esc(v.link ? v.link.label : '')} · ${fmt(v.min)}–${fmt(v.max)}${v.price > 0 ? (v.active ? '' : ' · ⛔ موقوفة') : ' · <b style="color:#fca5a5">حط سعر</b>'}${v.providerName ? `<br>${esc(v.providerName)}` : ''}</small></span>
-          <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
+          <span class="task-btns"><input class="mini" type="number" step="0.001" placeholder="السعر" value="${v.price > 0 ? v.price : ''}" data-price="${v.id}"><button class="btn btn-sm ${v.vipOnly ? 'btn-primary' : 'btn-secondary'}" data-svip="${v.id}" data-a="${v.vipOnly ? 0 : 1}" title="حصرية VIP">👑</button><button class="btn btn-secondary btn-sm" data-sv="${v.id}" data-a="${v.active ? 0 : 1}">${v.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-danger btn-sm" data-sdel="${v.id}">حذف</button></span></div>`).join('') || '<p class="muted">ما ضفت خدمات بعد: ابحث فوك واختار.</p>'}
         <h3 style="margin:8px 0 0">آخر الطلبات</h3>
         ${od.orders.map((o) => `<div class="row"><span>${stOrder[o.status] || ''} <bdi>${esc(o.service)}</bdi> × ${fmt(o.quantity)}<small>${o.user} · ${ago(o.at)} · ${fmt(o.cost)} نقطة${o.refunded ? ' · رجع ' + fmt(o.refunded) : ''}${o.error ? ' · ' + esc(o.error) : ''}</small></span>${o.cost - o.refunded > 0 ? `<button class="btn btn-secondary btn-sm" data-oref2="${o.id}">↩️ رجّع</button>` : ''}</div>`).join('') || '<p class="muted">ماكو طلبات.</p>'}`;
       box.querySelectorAll('[data-oref2]').forEach((b) => (b.onclick = () => {
@@ -1392,6 +1521,7 @@
       };
       fSvc.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('admin/store/add', vals(fSvc)); toast('✅ انضافت للمتجر'); drawStore(); }); };
       box.querySelectorAll('[data-sv]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/update', { id: b.dataset.sv, active: b.dataset.a === '1' }); drawStore(); })));
+      box.querySelectorAll('[data-svip]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/update', { id: b.dataset.svip, vipOnly: b.dataset.a === '1' }); toast(b.dataset.a === '1' ? '👑 صارت حصرية لـ VIP' : 'صارت للكل'); drawStore(); })));
       box.querySelectorAll('[data-sdel]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/store/delete', { id: b.dataset.sdel }); drawStore(); })));
       box.querySelectorAll('[data-price]').forEach((inp) => (inp.onchange = () => busy(null, async () => { await api('admin/store/update', { id: inp.dataset.price, price: inp.value }); toast('💾 انحفظ السعر'); drawStore(); })));
       const ap = form('autoPrice');
@@ -1545,7 +1675,7 @@
       const r = await api('admin/tickets/list');
       const box = form('tkBox');
       box.innerHTML = `<p class="muted" style="margin:0">${r.open} مفتوحة${r.rating ? ` · ⭐ ${r.rating.avg} من 5 (${r.rating.n} تقييم)` : ''} · تكدر ترد من البوت هم (/tickets)</p>`
-        + (r.tickets.map((k) => `<div class="ticket"><div class="row"><span><b>#${k.no}</b> · <bdi>${esc(k.user)}</bdi><small>${k.userId} · ${ago(k.updatedAt)}</small></span><span class="badge ${k.status === 'answered' ? 'qualified' : ''}">${k.status === 'open' ? '🔴 تنتظر' : '🟢 انرد'}</span></div>
+        + (r.tickets.map((k) => `<div class="ticket ${k.vip ? 'ticket-vip' : ''}"><div class="row"><span>${k.vip ? '<span class="vip-tag">👑 VIP</span> ' : ''}<b>#${k.no}</b> · <bdi>${esc(k.user)}</bdi><small>${k.userId} · ${ago(k.updatedAt)}</small></span><span class="badge ${k.status === 'answered' ? 'qualified' : ''}">${k.status === 'open' ? '🔴 تنتظر' : '🟢 انرد'}</span></div>
           <div class="thread">${k.messages.slice(-6).map((m) => `<div class="msg ${m.from === 'staff' ? 'staff' : 'mine'}">${esc(m.text)}<small>${ago(m.at)}</small></div>`).join('')}</div>
           <form class="inner" style="padding:0" data-tk="${k.id}"><textarea name="text" placeholder="اكتب الرد…" style="min-height:54px"></textarea>
           <div class="two"><button class="btn btn-primary btn-sm">↩️ رد</button><button type="button" class="btn btn-secondary btn-sm" data-tkc="${k.id}">✅ إغلاق</button></div></form></div>`).join('') || '<p class="muted">ماكو تذاكر مفتوحة 🎉</p>');
@@ -1553,6 +1683,76 @@
       box.querySelectorAll('[data-tkc]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/tickets/close', { id: b.dataset.tkc }); toast('✅ انغلقت'); drawTickets(); })));
     };
     form('dTickets').addEventListener('toggle', (e) => { if (e.target.open) drawTickets().catch((err) => { form('tkBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
+
+    // ---- 🆕 updates (what's new) editor
+    let nwEdit = null; // { id, title, slides }
+    const shrink = (file) => new Promise((ok, bad) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1200 / img.width), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(img.src); ok(cv.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => bad(new Error('ما كدرت أقرا الصورة'));
+      img.src = URL.createObjectURL(file);
+    });
+    const drawNews = async () => {
+      const r = await api('admin/updates/list');
+      const box = form('newsBox');
+      const slideRow = (sl, k) => `<div class="nw-slide" data-k="${k}">
+        <div class="nw-sh"><b>شريحة ${k + 1}</b><span class="task-btns"><button type="button" class="btn btn-secondary btn-sm" data-up="${k}">⬆️</button><button type="button" class="btn btn-danger btn-sm" data-rm="${k}">🗑</button></span></div>
+        <div class="kv"><label class="field">إيموجي<input data-f="icon" value="${esc(sl.icon || '')}" maxlength="8"></label><label class="field" style="grid-column:span 2">العنوان<input data-f="title" value="${esc(sl.title || '')}"></label></div>
+        <label class="field">الشرح<textarea data-f="text" style="min-height:90px">${esc(sl.text || '')}</textarea></label>
+        <div class="nw-img">${sl.img ? `<img src="${esc(sl.img)}" alt="">` : '<span class="muted">بدون صورة</span>'}<label class="btn btn-secondary btn-sm">🖼 ${sl.img ? 'غيّر' : 'ضيف'} صورة<input type="file" accept="image/*" data-img="${k}" hidden></label>${sl.img ? `<button type="button" class="btn btn-secondary btn-sm" data-noimg="${k}">✕</button>` : ''}</div>
+      </div>`;
+      const editor = nwEdit ? `<div class="nw-ed"><h3 style="margin:0">${nwEdit.id ? '✏️ تعديل تحديث' : '➕ تحديث جديد'}</h3>
+        <label class="field">عنوان التحديث<input id="nwTitle" value="${esc(nwEdit.title)}" placeholder="مثلاً: تحديث العيد 🎉"></label>
+        ${nwEdit.slides.map(slideRow).join('')}
+        <button type="button" class="btn btn-secondary" id="nwAdd">➕ شريحة ثانية</button>
+        <div class="two"><button type="button" class="btn btn-secondary" id="nwPrev2">👁 معاينة</button><button type="button" class="btn btn-secondary" id="nwSave">💾 حفظ مسودة</button></div>
+        <button type="button" class="btn btn-primary" id="nwPub">🚀 نشر للكل</button>
+        <p class="muted" style="margin:0;font-size:12px">النشر يخليه آخر تحديث: كل عضو يفتح البوت يطلعله بالشاشة كاملة لحد ما يكمله، وبعدها يبقى بقسم 🆕 التحديثات.</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="nwCancel">إلغاء</button></div>` : '<button type="button" class="btn btn-primary" id="nwNew">➕ تحديث جديد</button>';
+      box.innerHTML = `${editor}
+        <h3 style="margin:8px 0 0">تحديثاتك</h3>
+        ${r.mine.map((u) => `<div class="row"><span><b>${esc(u.title)}</b><small>${u.published ? '✅ منشور' : '📝 مسودة'} · ${u.slides.length} شرائح · ${new Date(u.at).toLocaleDateString('ar-IQ')}</small></span>
+          <span class="task-btns"><button class="btn btn-secondary btn-sm" data-nwv="${u.id}">👁</button><button class="btn btn-secondary btn-sm" data-nwe="${u.id}">✏️</button><button class="btn btn-danger btn-sm" data-nwd="${u.id}">🗑</button></span></div>`).join('') || '<p class="muted">ما سويت تحديث بعد.</p>'}
+        <h3 style="margin:8px 0 0">تحديثات البوت</h3>
+        ${r.builtin.map((u) => `<div class="row"><span><b>${esc(u.title)}</b><small>${u.slides} شرائح · ${new Date(u.at).toLocaleDateString('ar-IQ')}</small></span><button class="btn btn-secondary btn-sm" data-nwb="${u.id}">👁 معاينة</button></div>`).join('')}`;
+      const read = () => {
+        if (!nwEdit) return;
+        nwEdit.title = form('nwTitle').value;
+        box.querySelectorAll('.nw-slide').forEach((el) => { const sl = nwEdit.slides[Number(el.dataset.k)]; el.querySelectorAll('[data-f]').forEach((i) => (sl[i.dataset.f] = i.value)); });
+      };
+      const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { haptic(); fn(b, e); }));
+      on('#nwNew', () => { nwEdit = { id: null, title: '', slides: [{ icon: '🚀', title: '', text: '', img: null }] }; drawNews(); });
+      on('#nwCancel', () => { nwEdit = null; drawNews(); });
+      on('#nwAdd', () => { read(); nwEdit.slides.push({ icon: '✨', title: '', text: '', img: null }); drawNews(); });
+      on('[data-rm]', (b) => { read(); nwEdit.slides.splice(Number(b.dataset.rm), 1); if (!nwEdit.slides.length) nwEdit.slides.push({ icon: '', title: '', text: '', img: null }); drawNews(); });
+      on('[data-up]', (b) => { read(); const k = Number(b.dataset.up); if (k > 0) { const t = nwEdit.slides[k]; nwEdit.slides[k] = nwEdit.slides[k - 1]; nwEdit.slides[k - 1] = t; } drawNews(); });
+      on('[data-noimg]', (b) => { read(); nwEdit.slides[Number(b.dataset.noimg)].img = null; drawNews(); });
+      box.querySelectorAll('[data-img]').forEach((inp) => (inp.onchange = () => busy(null, async () => {
+        const f = inp.files[0]; if (!f) return;
+        read(); toast('⏳ ترفع الصورة…');
+        const r2 = await api('admin/updates/upload', { data: await shrink(f) });
+        nwEdit.slides[Number(inp.dataset.img)].img = r2.url; drawNews();
+      })));
+      on('#nwPrev2', () => { read(); newsViewer({ id: 'preview', title: nwEdit.title || 'معاينة', at: Date.now(), slides: nwEdit.slides }); });
+      const save = (publish) => async (b) => busy(b, async () => {
+        read();
+        const r2 = await api('admin/updates/save', { id: nwEdit.id, title: nwEdit.title, slides: nwEdit.slides, publish });
+        toast(publish ? '🚀 انتشر! يطلع لكل عضو يفتح البوت' : '💾 انحفظ'); nwEdit = publish ? null : { ...nwEdit, id: r2.id }; drawNews(); refreshMe();
+      });
+      on('#nwSave', save(false));
+      on('#nwPub', (b) => { const run = () => save(true)(b); if (TG && TG.showConfirm) TG.showConfirm('تنشر التحديث؟ يطلع لكل الأعضاء بالشاشة كاملة.', (ok) => ok && run()); else run(); });
+      const full = async (id) => (await api('updates')).updates.find((u) => u.id === id);
+      on('[data-nwb]', async (b) => { const u = await full(b.dataset.nwb); if (u) newsViewer(u); });
+      on('[data-nwv]', async (b) => { const u = r.mine.find((x) => x.id === b.dataset.nwv); if (u) newsViewer(u); });
+      on('[data-nwe]', (b) => { const u = r.mine.find((x) => x.id === b.dataset.nwe); nwEdit = { id: u.id, title: u.title, slides: u.slides.map((x) => ({ ...x })) }; drawNews(); form('dNews').scrollIntoView({ behavior: 'smooth' }); });
+      on('[data-nwd]', (b) => { const run = () => busy(b, async () => { await api('admin/updates/delete', { id: b.dataset.nwd }); drawNews(); }); if (TG && TG.showConfirm) TG.showConfirm('تحذف التحديث؟', (ok) => ok && run()); else run(); });
+    };
+    form('dNews').addEventListener('toggle', (e) => { if (e.target.open) drawNews().catch((err) => { form('newsBox').innerHTML = `<p class="muted">⚠️ ${esc(err.message)}</p>`; }); });
 
     // ---- coupons
     const drawCoupons = async () => {

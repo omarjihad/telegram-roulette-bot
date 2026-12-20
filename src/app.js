@@ -11,6 +11,7 @@ import { sendReports } from './notify.js';
 import { syncRefunds } from './stars.js';
 import { payWeeklyPrizes } from './rank.js';
 import { getSettings } from './db.js';
+import { serveImage } from './updates.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -65,6 +66,9 @@ export async function handle(request, env, db) {
       }
       return new Response('ok');
     }
+
+    const img = path.match(/^\/api\/upimg\/([a-f0-9]{24})$/);
+    if (img && request.method === 'GET') return serveImage(c, img[1]);
 
     if (path.startsWith('/api/') && request.method === 'POST') {
       const auth = await verifyInitData(env, request.headers.get('x-init-data'));

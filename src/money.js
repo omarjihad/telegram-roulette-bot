@@ -22,10 +22,15 @@ export function starsBonus(s, stars) {
 }
 export const starsPoints = (s, stars, bonus) => round3(stars * (Number(s.stars_rate) || 1) * (1 + (bonus || 0) / 100));
 
-export function starsView(s) {
+/** Pack bonus + the VIP extra bonus. */
+export const starsBonusFor = (s, stars, user) => Math.min(200, starsBonus(s, stars) + (isVip(user) ? Math.max(0, Number(s.vip_stars_bonus) || 0) : 0));
+
+export function starsView(s, user = null) {
+  const vip = isVip(user) ? Math.max(0, Number(s.vip_stars_bonus) || 0) : 0;
   return {
-    enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1,
-    packs: starsPacks(s).map((p) => ({ ...p, points: starsPoints(s, p.stars, p.bonus) })),
+    enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1, vipBonus: vip,
+    vipOffer: !vip && s.vip_enabled === '1' ? Number(s.vip_stars_bonus) || 0 : 0,
+    packs: starsPacks(s).map((p) => ({ ...p, bonus: Math.min(200, p.bonus + vip), packBonus: p.bonus, points: starsPoints(s, p.stars, Math.min(200, p.bonus + vip)) })),
   };
 }
 
@@ -41,6 +46,15 @@ export function vipView(s, user) {
       daily: Number(s.vip_daily_mult) || 1,
       orders: Number(s.vip_store_limit) || 0,
       spins: Number(s.vip_wheel_spins) || 1,
+      gift: round3(Number(s.vip_gift) || 0),
+      earn: Number(s.vip_earn_bonus) || 0,
+      stars: Number(s.vip_stars_bonus) || 0,
+      fund: Number(s.vip_fund_discount) || 0,
+      fee: round3(Number(s.vip_transfer_fee) || 0),
+      xferMax: round3(Number(s.vip_transfer_max) || 0),
+      goldWheel: String(s.vip_wheel_prizes || '').trim() !== '',
+      exclusive: 0,
+      priority: true,
     },
   };
 }
@@ -51,7 +65,7 @@ export async function createVipInvoice({ env }, user, s) {
   const nonce = Math.random().toString(36).slice(2, 10);
   const r = await tg(env, 'createInvoiceLink', {
     title: '👑 اشتراك VIP شهري',
-    description: `خصم ${v.perks.discount}% على الرشق، الدخول اليومي ×${v.perks.daily}، ${v.perks.spins} لفات عجلة باليوم، وشارة 👑. يتجدد كل شهر ويتلغى من إعدادات تيليجرام.`,
+    description: `${v.perks.gift ? `هدية ${v.perks.gift} نقطة كل شهر، ` : ''}خصم ${v.perks.discount}% على الرشق، +${v.perks.earn}% من المهام، بونص ${v.perks.stars}% على الشحن، العجلة الذهبية، وتحويل بلا عمولة. يتجدد كل شهر ويتلغى من إعدادات تيليجرام.`.slice(0, 255),
     payload: `vip:${user.telegramId}:${nonce}`,
     currency: 'XTR',
     prices: [{ label: 'VIP شهر', amount: v.price }],
@@ -62,15 +76,18 @@ export async function createVipInvoice({ env }, user, s) {
 }
 
 /** VIP paid (first month or a renewal): extend the membership. */
-export async function onVipPaid({ env, c }, msg, userId) {
+export async function onVipPaid({ env, c }, msg, userId, s = {}) {
   const pay = msg.successful_payment;
+  const gift = round3(Number(s.vip_gift) || 0);
   const user = await c.users.findOne({ telegramId: userId });
   const from = user && isVip(user) ? new Date(user.vipUntil).getTime() : Date.now();
   const until = pay.subscription_expiration_date ? pay.subscription_expiration_date * 1000 : from + 30 * DAY;
   await c.users.updateOne({ telegramId: userId }, { $set: { vipUntil: new Date(Math.max(until, from)), vipSince: user && user.vipSince ? user.vipSince : new Date() } });
+  if (gift > 0) await addPoints(c, userId, gift, 'هدية اشتراك VIP 👑');
+  const g = gift > 0 ? `\n🎁 وانضافت <b>${fmt(gift)}</b> نقطة هدية لرصيدك.` : '';
   await sendMessage(env, c, userId, pay.is_recurring && !pay.is_first_recurring
-    ? '👑 تجدد اشتراك VIP مالتك لشهر ثاني. شكراً لدعمك 💛'
-    : '👑 <b>مبروك! صرت VIP</b>\n\nخصم على كل طلبات الرشق، والدخول اليومي مضاعف، ولفات عجلة زيادة، وشارة 👑 جنب اسمك.\nيتجدد كل شهر، وتكدر تلغيه من إعدادات تيليجرام ← النجوم.');
+    ? `👑 تجدد اشتراك VIP مالتك لشهر ثاني. شكراً لدعمك 💛${g}`
+    : `👑 <b>مبروك! صرت VIP</b>${g}\n\nخصم على الرشق والتمويل، ونقاط أكثر من المهام، وبونص على الشحن، والعجلة الذهبية، وتحويل بلا عمولة، ودعم بأولوية، وخدمات حصرية، وشارة 👑.\nيتجدد كل شهر، وتكدر تلغيه من إعدادات تيليجرام ← النجوم.`);
 }
 
 // ---------- the inviter earns a share of every top-up

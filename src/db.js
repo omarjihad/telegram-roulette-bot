@@ -28,6 +28,8 @@ export function cols(db) {
     transfers: db.collection('mftransfers'),
     tickets: db.collection('mftickets'),
     audit: db.collection('mfaudit'),
+    updates: db.collection('mfupdates'),
+    upimgs: db.collection('mfupimgs'),
   };
 }
 
@@ -112,6 +114,14 @@ export const DEFAULT_SETTINGS = {
   vip_daily_mult: '2',        // daily reward × this
   vip_store_limit: '20',      // rashq orders a day (instead of store_daily_limit)
   vip_wheel_spins: '2',       // lucky wheel spins a day (instead of 1)
+  vip_gift: '50',             // points added on every VIP payment (first month and each renewal)
+  vip_earn_bonus: '20',       // % more points from tasks and funded channels
+  vip_stars_bonus: '10',      // extra % on every Stars top-up (on top of the pack bonus)
+  vip_fund_discount: '15',    // % off when a VIP funds their channel
+  vip_transfer_fee: '0',      // transfer fee for VIP (instead of transfer_fee)
+  vip_transfer_max: '30',     // points a VIP can send a day (instead of transfer_daily_max)
+  // The gold wheel VIP spin instead of the normal one ("points:weight"). Empty = the normal wheel.
+  vip_wheel_prizes: '0.2:28,0.3:24,0.5:18,1:13,2:9,3:5,5:2,10:1',
   // Lucky wheel: free spins every day. "points:weight" pairs.
   wheel_enabled: '1',
   wheel_prizes: '0.05:30,0.1:24,0.2:18,0.3:12,0.5:8,1:5,2:2,5:1',
@@ -255,6 +265,8 @@ export function notEarned(reason, amt) {
 }
 
 export const isVip = (u) => !!(u && u.vipUntil && new Date(u.vipUntil).getTime() > Date.now());
+/** A reward with the VIP bonus (vip_earn_bonus %) for VIP members. */
+export const vipBoost = (u, s, amount) => (isVip(u) && Number(s.vip_earn_bonus) > 0 ? round3(amount * (1 + Math.min(200, Number(s.vip_earn_bonus)) / 100)) : round3(amount));
 
 export async function isAdmin(env, c, telegramId) {
   if (Number(env.OWNER_ID) === Number(telegramId)) return 'owner';

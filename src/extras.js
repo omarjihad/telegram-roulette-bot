@@ -2,6 +2,7 @@
 // daily-reward reminders, the proofs channel, the admin audit log and the daily backup.
 import { BSON } from 'mongodb';
 import { addPoints, baghdadDay, displayName, escRe, getSettings, isVip, round3, setSettings } from './db.js';
+const goldOn = (user, s) => isVip(user) && String(s.vip_wheel_prizes || '').trim() !== '';
 import { ApiError } from './api.js';
 import { appUrl as fixAppUrl, escapeHtml, sendMessage, tg } from './tg.js';
 import { notifyOwner, who } from './notify.js';
@@ -24,8 +25,8 @@ const openButton = (env, text = '🚀 فتح البوت') => {
 
 // ======================================================= lucky wheel
 /** "0.05:30,0.1:24" → [{ points, weight }] */
-export function wheelPrizes(s) {
-  return String(s.wheel_prizes || '').split(',').map((p) => {
+export function wheelPrizes(s, gold = false) {
+  return String((gold ? s.vip_wheel_prizes : s.wheel_prizes) || '').split(',').map((p) => {
     const [a, b] = p.split(':');
     return { points: round3(Number(a)), weight: Math.max(0, Number(b) || 0) };
   }).filter((p) => p.points >= 0 && p.weight > 0).slice(0, 12);
@@ -35,11 +36,13 @@ export function wheelState(user, s) {
   const max = isVip(user) ? Math.max(1, Number(s.vip_wheel_spins) || 1) : 1;
   const day = baghdadDay();
   const used = user.mfWheel && user.mfWheel.day === day ? user.mfWheel.n || 0 : 0;
-  const prizes = wheelPrizes(s);
+  const gold = goldOn(user, s) && wheelPrizes(s, true).length >= 2;
+  const prizes = wheelPrizes(s, gold);
   const total = prizes.reduce((a, p) => a + p.weight, 0) || 1;
   return {
     enabled: s.wheel_enabled === '1' && prizes.length >= 2,
-    left: Math.max(0, max - used), max, vip: isVip(user),
+    left: Math.max(0, max - used), max, vip: isVip(user), gold,
+    goldOffer: !isVip(user) && s.vip_enabled === '1' && wheelPrizes(s, true).length >= 2 ? Math.max(...wheelPrizes(s, true).map((p) => p.points)) : 0,
     prizes: prizes.map((p) => ({ points: p.points, chance: Math.round((p.weight / total) * 1000) / 10 })),
   };
 }
@@ -54,28 +57,30 @@ export async function spinWheel({ c }, user, s) {
   if (!r.modifiedCount) {
     throw new ApiError(st.vip ? 'خلصت لفاتك اليوم، ارجع باچر 🎡' : 'لفيت اليوم 🎡 ارجع باچر، أو صير VIP وخذ لفات زيادة 👑', 409, 'ALREADY');
   }
-  const prizes = wheelPrizes(s);
+  const prizes = wheelPrizes(s, st.gold);
   const total = prizes.reduce((a, p) => a + p.weight, 0);
   let pick = (crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) * total;
   let index = 0;
   for (; index < prizes.length - 1; index++) { pick -= prizes[index].weight; if (pick < 0) break; }
   const points = prizes[index].points;
-  if (points > 0) await addPoints(c, user.telegramId, points, 'عجلة الحظ 🎡');
-  return { ok: true, index, points, left: st.left - 1 };
+  if (points > 0) await addPoints(c, user.telegramId, points, st.gold ? 'العجلة الذهبية 👑' : 'عجلة الحظ 🎡');
+  return { ok: true, index, points, left: st.left - 1, gold: st.gold };
 }
 
 // ======================================================= send points to a friend
-export function transferCfg(s) {
+export function transferCfg(s, user = null) {
+  const vip = isVip(user);
   return {
     enabled: s.transfer_enabled === '1',
-    fee: round3(Number(s.transfer_fee) || 0),
-    max: round3(Number(s.transfer_daily_max) || 0),
+    fee: round3(Number(vip ? s.vip_transfer_fee : s.transfer_fee) || 0),
+    max: round3(Number(vip ? s.vip_transfer_max : s.transfer_daily_max) || 0),
     minDays: Math.max(0, Number(s.transfer_min_days) || 0),
+    vip,
   };
 }
 
 export function transferState(user, s) {
-  const cfg = transferCfg(s);
+  const cfg = transferCfg(s, user);
   const day = baghdadDay();
   const sent = user.mfXfer && user.mfXfer.day === day ? round3(user.mfXfer.sum) : 0;
   const age = user.createdAt ? Date.now() - new Date(user.createdAt).getTime() : 0;
@@ -96,7 +101,7 @@ export async function transferPreview({ c }, user, s, body) {
   const to = await findUser(c, body.to);
   if (!to || to.isBanned) throw new ApiError('ما لكيت هذا الشخص بالبوت. لازم يكون فاتح البوت مرة وحدة على الأقل.', 404, 'NO_USER');
   if (to.telegramId === user.telegramId) throw new ApiError('ما تكدر تحول لنفسك 😅', 422);
-  return { to: { id: to.telegramId, name: displayName(to) }, fee: transferCfg(s).fee };
+  return { to: { id: to.telegramId, name: displayName(to) }, fee: transferCfg(s, user).fee };
 }
 
 export async function transferPoints(x, user, s, body) {
@@ -286,7 +291,7 @@ export async function auditList(c, body) {
 }
 
 // ======================================================= daily backup (one collection per minute)
-const BACKUP = ['users', 'referrals', 'tasks', 'usertasks', 'forced', 'admins', 'settings', 'services', 'orders', 'payments', 'campaigns', 'joins', 'coupons', 'couponUses', 'transfers', 'tickets', 'lbweeks', 'ledger'];
+const BACKUP = ['users', 'referrals', 'tasks', 'usertasks', 'forced', 'admins', 'settings', 'services', 'orders', 'payments', 'campaigns', 'joins', 'coupons', 'couponUses', 'transfers', 'tickets', 'updates', 'lbweeks', 'ledger'];
 
 async function gzip(text) {
   const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));

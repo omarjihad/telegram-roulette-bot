@@ -1,6 +1,6 @@
 // Support tickets inside the bot: the member writes (text, photo, voice, anything), every admin gets
 // it with "reply" and "close" buttons, the reply goes back to the member, and they rate the help.
-import { displayName, oid } from './db.js';
+import { displayName, isVip, oid } from './db.js';
 import { ApiError } from './api.js';
 import { escapeHtml, sendMessage, tg } from './tg.js';
 import { staffIds, who } from './notify.js';
@@ -14,7 +14,7 @@ async function nextNo(c) {
 }
 
 const view = (k) => ({
-  id: String(k._id), no: k.no, status: k.status, rating: k.rating || null, at: new Date(k.createdAt).getTime(), updatedAt: new Date(k.updatedAt).getTime(),
+  id: String(k._id), no: k.no, status: k.status, rating: k.rating || null, vip: !!k.vip, at: new Date(k.createdAt).getTime(), updatedAt: new Date(k.updatedAt).getTime(),
   messages: (k.messages || []).slice(-30).map((m) => ({ from: m.from, text: m.text, at: new Date(m.at).getTime() })),
 });
 
@@ -42,13 +42,13 @@ export async function openTicket({ env, c }, user, { text, msg, ticketId } = {})
     const today = await c.tickets.countDocuments({ telegramId: user.telegramId, createdAt: { $gt: new Date(Date.now() - 24 * 3600_000) } });
     if (today >= 3) throw new ApiError('فتحت 3 تذاكر اليوم، انتظر رد الدعم 🙏', 429);
     const no = await nextNo(c);
-    const doc = { no, telegramId: user.telegramId, status: 'open', messages: [{ from: 'user', text: body, at: t }], createdAt: t, updatedAt: t };
+    const doc = { no, telegramId: user.telegramId, status: 'open', vip: isVip(user), messages: [{ from: 'user', text: body, at: t }], createdAt: t, updatedAt: t };
     const r = await c.tickets.insertOne(doc);
     k = { ...doc, _id: r.insertedId };
   } else {
-    await c.tickets.updateOne({ _id: k._id }, { $push: { messages: { $each: [{ from: 'user', text: body, at: t }], $slice: -100 } }, $set: { status: 'open', updatedAt: t } });
+    await c.tickets.updateOne({ _id: k._id }, { $push: { messages: { $each: [{ from: 'user', text: body, at: t }], $slice: -100 } }, $set: { status: 'open', vip: isVip(user), updatedAt: t } });
   }
-  const head = `${isNew ? '🆕' : '💬'} <b>تذكرة #${k.no}</b>${isNew ? ' جديدة' : ''}\n👤 ${who(user)}`;
+  const head = `${isVip(user) ? '👑 <b>VIP · أولوية</b>\n' : ''}${isNew ? '🆕' : '💬'} <b>تذكرة #${k.no}</b>${isNew ? ' جديدة' : ''}\n👤 ${who(user)}`;
   for (const id of await staffIds(env, c)) {
     if (msg) {
       await tg(env, 'sendMessage', { chat_id: id, text: head, parse_mode: 'HTML' });
@@ -109,7 +109,7 @@ export async function ticketsAdmin(x, path, body, admin) {
   const { c } = x;
   if (path === 'tickets/list') {
     const status = ['open', 'answered', 'closed'].includes(body.status) ? body.status : null;
-    const list = await c.tickets.find(status ? { status } : { status: { $ne: 'closed' } }).sort({ updatedAt: -1 }).limit(40).toArray();
+    const list = await c.tickets.find(status ? { status } : { status: { $ne: 'closed' } }).sort({ vip: -1, updatedAt: -1 }).limit(40).toArray();
     const people = new Map((await c.users.find({ telegramId: { $in: list.map((k) => k.telegramId) } }).project({ telegramId: 1, username: 1, firstName: 1, lastName: 1 }).toArray()).map((u) => [u.telegramId, u]));
     const [open, rated] = await Promise.all([
       c.tickets.countDocuments({ status: 'open' }),

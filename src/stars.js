@@ -3,7 +3,7 @@ import { addPoints, getSettings, round3 } from './db.js';
 import { ApiError } from './api.js';
 import { sendMessage, tg } from './tg.js';
 import { notifyOwner, who } from './notify.js';
-import { onVipPaid, payRefShare, starsBonus, starsPoints, vipView } from './money.js';
+import { onVipPaid, payRefShare, starsBonusFor, starsPoints, vipView } from './money.js';
 
 // stars:<user>:<stars>:<nonce>[:<bonus %>]  or  vip:<user>:<nonce>
 const parsePayload = (p) => {
@@ -19,7 +19,7 @@ export async function createStarsInvoice(x, user, s, body) {
   const stars = Math.floor(Number(body.stars));
   const min = Number(s.stars_min) || 1;
   if (!Number.isFinite(stars) || stars < min || stars > 10000) throw new ApiError(`اختار عدد نجوم بين ${min} و 10000`, 422);
-  const bonus = starsBonus(s, stars);
+  const bonus = starsBonusFor(s, stars, user);
   const points = starsPoints(s, stars, bonus);
   const nonce = Math.random().toString(36).slice(2, 10);
   const r = await tg(x.env, 'createInvoiceLink', {
@@ -67,7 +67,7 @@ export async function onPaid(x, msg) {
   } catch { return; } // already credited
   await c.users.updateOne({ telegramId: msg.from.id }, { $set: { mfPaid: true } });
   if (p.vip) {
-    await onVipPaid(x, msg, msg.from.id);
+    await onVipPaid(x, msg, msg.from.id, s);
   } else {
     await addPoints(c, msg.from.id, points, `شحن ${pay.total_amount} ⭐${p.bonus ? ` (+${p.bonus}% بونص)` : ''}`);
     await sendMessage(env, c, msg.chat.id, `✅ وصلت ${pay.total_amount} ⭐ وانضافت <b>${points}</b> نقطة لرصيدك${p.bonus ? ` (ويا بونص ${p.bonus}% 🎁)` : ''}. شكراً لدعمك 💛`);

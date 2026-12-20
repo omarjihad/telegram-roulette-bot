@@ -68,7 +68,7 @@ const panelStatus = (s) => {
 
 const serviceView = (s) => {
   const kind = linkKind(s);
-  return { id: String(s._id), name: s.name, category: s.category, desc: s.desc || '', price: round3(s.pointsPer1000), min: s.min, max: s.max, kind, link: LINK_HELP[kind] };
+  return { id: String(s._id), name: s.name, category: s.category, desc: s.desc || '', price: round3(s.pointsPer1000), min: s.min, max: s.max, kind, link: LINK_HELP[kind], vipOnly: !!s.vipOnly };
 };
 
 /** Cleans and checks a link for a service; throws a clear message if it can't be used. */
@@ -132,7 +132,7 @@ export async function handleStore(x, path, body, user, s) {
         dailyLimit: dailyLimitOf(user, s),
         discount: discountOf(user, s),
         vip: vipView(s, user),
-        stars: starsView(s),
+        stars: starsView(s, user),
       };
     }
 
@@ -152,6 +152,7 @@ export async function handleStore(x, path, body, user, s) {
       if (!Number.isFinite(quantity) || quantity < service.min || quantity > service.max) {
         throw new ApiError(`الكمية لازم تكون بين ${service.min} و ${service.max}`, 422);
       }
+      if (service.vipOnly && !isVip(user)) throw new ApiError('هاي الخدمة حصرية لأعضاء VIP 👑', 403, 'VIP_ONLY');
       const { link } = await prepareLink(env, service, body.link);
 
       const limit = dailyLimitOf(user, s);
@@ -449,7 +450,7 @@ export async function handleStoreAdmin(x, path, body) {
     }
     case 'store/services': {
       const list = await c.services.find({}).sort({ sort: 1, createdAt: 1 }).toArray();
-      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, panel: v.panel || 1, providerRate: v.providerRate, providerName: v.providerName || null, routes: routesOf(v).map((r) => ({ panel: r.panel, name: panelName(env, r.panel), rate: r.providerRate ?? null })) })), panels: panels(env).map((p) => ({ n: p.n, name: p.name })), main: panelOrder(env, await getSettings(c))[0] || 1 };
+      return { services: list.map((v) => ({ ...serviceView(v), linkKind: v.linkKind || null, active: !!v.active, providerServiceId: v.providerServiceId, panel: v.panel || 1, vipOnly: !!v.vipOnly, providerRate: v.providerRate, providerName: v.providerName || null, routes: routesOf(v).map((r) => ({ panel: r.panel, name: panelName(env, r.panel), rate: r.providerRate ?? null })) })), panels: panels(env).map((p) => ({ n: p.n, name: p.name })), main: panelOrder(env, await getSettings(c))[0] || 1 };
     }
     case 'store/add': {
       const providerServiceId = Number(body.providerServiceId);
@@ -470,6 +471,7 @@ export async function handleStoreAdmin(x, path, body) {
     case 'store/update': {
       const $set = { updatedAt: t };
       if (body.active !== undefined) $set.active = !!body.active;
+      if (body.vipOnly !== undefined) $set.vipOnly = !!body.vipOnly;
       if (body.linkKind !== undefined) $set.linkKind = LINK_KINDS.includes(body.linkKind) ? body.linkKind : null;
       if (body.price !== undefined) {
         const p = round3(Number(body.price));

@@ -34,13 +34,15 @@ function makeCtx(x, from, chatId, messageId, callbackId, appUrl) {
   const ctx = {
     ...x, from, chatId, messageId, callbackId, appUrl, auth,
     api: (path, body = {}) => handleApi(x, path, body, auth),
-    async show(text, rows) {
+    async show(text, rows, opts = {}) {
       const markup = { inline_keyboard: rows };
+      // A picture can ride along as a big link preview above the text, so every screen stays one editable message.
+      const preview = opts.preview ? { link_preview_options: { url: opts.preview, prefer_large_media: true, show_above_text: true } } : { link_preview_options: { is_disabled: true } };
       if (ctx.messageId) {
-        const r = await tg(x.env, 'editMessageText', { chat_id: chatId, message_id: ctx.messageId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: markup });
+        const r = await tg(x.env, 'editMessageText', { chat_id: chatId, message_id: ctx.messageId, text, parse_mode: 'HTML', ...preview, reply_markup: markup });
         if (r.ok || /not modified/i.test(r.description || '')) return;
       }
-      const r = await tg(x.env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: markup });
+      const r = await tg(x.env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...preview, reply_markup: markup });
       if (r.ok) ctx.messageId = r.result.message_id;
     },
     async toast(text, alert = false) {
@@ -91,6 +93,8 @@ async function winToast(ctx, r) {
 
 // ---------- screens
 async function home(ctx, me) {
+  // A new update the member hasn't gone through yet: show it first, to the end.
+  if (me.whatsNew) return newsSlide(ctx, me.whatsNew, 0, true);
   const rows = [
     [btn('💰 تجميع النقاط', 'collect'), btn('⚡ الرشق', 'rashq')],
     [btn('📈 التمويل', 'fund'), btn('⭐ شحن نقاط', 'stars')],
@@ -102,7 +106,7 @@ async function home(ctx, me) {
   if (me.vip && me.vip.enabled) extra.push(btn(me.vip.active ? '👑 VIP مالتي' : '👑 صير VIP', 'vip'));
   if (extra.length) rows.push(extra);
   rows.push([btn('🎟 كود هدية', 'code'), ...(me.transfer ? [btn('🔁 تحويل نقاط', 'xfer')] : [])]);
-  if (me.leaderboard) rows.push([btn('🏆 المتصدرين', 'top:refs')]);
+  rows.push([...(me.leaderboard ? [btn('🏆 المتصدرين', 'top:refs')] : []), btn(`🆕 التحديثات${me.news && me.news.unseen ? ' 🔴' : ''}`, 'news')]);
   if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
   const last = [];
   last.push(btn('💬 الدعم', 'support'));
@@ -126,9 +130,41 @@ async function collect(ctx, me) {
     [btn('🔥 الدخول اليومي', 'daily'), btn('🎯 المهام', 'tasks:0')],
     [btn('📈 قنوات ممولة', 'fearn:0'), btn('👥 الإحالات', 'refs')],
     [btn('🎡 عجلة الحظ', 'wheel'), btn('🎟 كود هدية', 'code')],
-    [btn('⭐ شحن بالنجوم', 'stars')],
+    [btn('⭐ شحن بالنجوم', 'stars'), btn('🆕 شنو الجديد', 'news')],
     back(),
   ]);
+}
+
+// ---------- 🆕 what's new: slides with a big picture, one message edited slide by slide
+const imgUrl = (ctx, img) => {
+  if (!img) return null;
+  if (/^https:\/\//.test(img)) return img;
+  const base = ctx.env.APP_URL || ctx.appUrl;
+  try { return base ? new URL(img, base).href : null; } catch { return null; }
+};
+async function newsSlide(ctx, u, i, forced = false) {
+  const n = u.slides.length;
+  i = Math.max(0, Math.min(n - 1, i));
+  const sl = u.slides[i];
+  const dots = u.slides.map((_, k) => (k === i ? '●' : '○')).join(' ');
+  const head = i === 0 ? `🆕 <b>${forced ? 'تحديث جديد!' : escapeHtml(u.title)}</b>${forced ? ` · ${escapeHtml(u.title)}` : ''}\n\n` : '';
+  const text = `${head}${sl.icon ? sl.icon + ' ' : ''}<b>${escapeHtml(sl.title)}</b>  <i>(${i + 1}/${n})</i>\n\n${escapeHtml(sl.text)}\n\n${dots}`;
+  const f = forced ? 1 : 0;
+  const nav = [];
+  if (i > 0) nav.push(btn('➡️ السابق', `nw:${u.id}:${i - 1}:${f}`));
+  if (i < n - 1) nav.push(btn(`التالي ⬅️ (${i + 2}/${n})`, `nw:${u.id}:${i + 1}:${f}`));
+  const rows = [nav];
+  if (i === n - 1) rows.push([btn(forced ? '🚀 يلا نبدي' : '✅ تمام', forced ? 'nwok' : 'news')]);
+  if (!forced) rows.push(back('news', '🔙 التحديثات'));
+  await ctx.show(text, rows.filter((r) => r.length), { preview: imgUrl(ctx, sl.img) });
+}
+async function newsList(ctx) {
+  const { updates } = await ctx.api('updates');
+  if (!updates.length) return ctx.show('🆕 <b>التحديثات</b>\n\nماكو تحديثات بعد.', [back()]);
+  const day = (t) => new Date(t + 3 * 3600_000).toISOString().slice(0, 10);
+  const rows = updates.slice(0, 8).map((u) => [btn(`${u.isNew ? '🔴 ' : ''}${u.title} · ${day(u.at)}`, `nw:${u.id}:0:0`)]);
+  rows.push(back());
+  await ctx.show(`🆕 <b>التحديثات</b>\n\nكل شي جديد ضفناه للبوت، مع شرح وصور. اختار تحديث 👇`, rows);
 }
 
 async function daily(ctx, me) {
@@ -192,7 +228,7 @@ async function stars(ctx, me) {
   for (let i = 0; i < q.length; i += 2) rows.push(q.slice(i, i + 2));
   if (me.vip && me.vip.enabled && !me.vip.active) rows.push([btn('👑 صير VIP', 'vip')]);
   rows.push(back());
-  await ctx.show(`⭐ <b>شحن نقاط بالنجوم</b>\n\nكل نجمة = <b>${fmt(r.stars.rate)}</b> نقطة، وتنضاف فوراً.${lines ? `\n\n🎁 <b>بونص الباقات الكبيرة:</b>\n${lines}` : ''}\n\nرصيدك: ${fmt(me.user.points)} نقطة\n✍️ <b>اكتب عدد النجوم</b> (من ${fmt(r.stars.min)})، أو اختار:`, rows);
+  await ctx.show(`⭐ <b>شحن نقاط بالنجوم</b>\n\nكل نجمة = <b>${fmt(r.stars.rate)}</b> نقطة، وتنضاف فوراً.${r.stars.vipBonus ? `\n👑 انت VIP: <b>+${r.stars.vipBonus}%</b> بونص زيادة على كل شحن (محسوب).` : r.stars.vipOffer ? `\n👑 الـ VIP ياخذ <b>+${r.stars.vipOffer}%</b> بونص زيادة على كل شحن.` : ''}${lines ? `\n\n🎁 <b>بونص الباقات:</b>\n${lines}` : ''}\n\nرصيدك: ${fmt(me.user.points)} نقطة\n✍️ <b>اكتب عدد النجوم</b> (من ${fmt(r.stars.min)})، أو اختار:`, rows);
 }
 
 async function starsInvoice(ctx, n) {
@@ -250,7 +286,7 @@ async function rashqCategory(ctx, ci) {
   const r = await ctx.api('store');
   const cat = r.categories[ci];
   const list = r.services.filter((v) => v.category === cat);
-  const rows = list.map((v) => [btn(`${v.name} · ${fmt(v.price)} / 1000`, `rs:${v.id}`)]);
+  const rows = list.map((v) => [btn(`${v.vipOnly ? '💎 ' : ''}${v.name} · ${fmt(v.price)} / 1000${v.vipOnly ? ' · VIP' : ''}`, `rs:${v.id}`)]);
   rows.push(back('rashq'));
   await ctx.show(`⚡ <b>${escapeHtml(cat || '')}</b>\nالسعر بالنقاط لكل 1000. اختار الخدمة 👇`, rows);
 }
@@ -265,6 +301,7 @@ async function rashqService(ctx, id) {
   const r = await ctx.api('store');
   const v = r.services.find((s) => s.id === id);
   if (!v) return ctx.toast('الخدمة غير موجودة', true);
+  if (v.vipOnly && !(r.vip && r.vip.active)) return ctx.show(`💎 <b>${escapeHtml(v.name)}</b>\n\nهاي الخدمة <b>حصرية لأعضاء VIP</b> 👑`, [[btn('👑 صير VIP', 'vip')], back('rashq')]);
   await setState(ctx.c, ctx.from.id, 'r_link', { service: id });
   await ctx.show(`⚡ <b>${escapeHtml(v.name)}</b>\n${v.desc ? escapeHtml(v.desc) + '\n' : ''}💲 ${fmt(v.price)} نقطة لكل 1000 · الكمية ${fmt(v.min)} – ${fmt(v.max)}\n\n${linkAsk(v)}`, [back('rashq', '❌ إلغاء')]);
 }
@@ -348,7 +385,21 @@ async function fundStats(ctx, id) {
 async function vip(ctx) {
   const { vip: v } = await ctx.api('vip');
   if (!v.enabled) return ctx.show('👑 اشتراك VIP متوقف حالياً.', [back()]);
-  const perks = `🔻 خصم <b>${v.perks.discount}%</b> على كل طلبات الرشق\n🔥 الدخول اليومي <b>×${v.perks.daily}</b>\n⚡ <b>${v.perks.orders}</b> طلب رشق باليوم\n🎡 <b>${v.perks.spins}</b> لفات عجلة باليوم\n👑 شارة VIP جنب اسمك`;
+  const P = v.perks;
+  const perks = [
+    P.gift ? `🎁 هدية <b>${fmt(P.gift)}</b> نقطة فوراً، وكل شهر يتجدد` : '',
+    `🔻 خصم <b>${P.discount}%</b> على كل طلبات الرشق`,
+    P.earn ? `💰 <b>+${P.earn}%</b> نقاط من المهام والتمويل` : '',
+    P.stars ? `⭐ بونص <b>+${P.stars}%</b> على كل شحن نجوم` : '',
+    P.fund ? `📈 خصم <b>${P.fund}%</b> على تمويل قناتك` : '',
+    `🔥 الدخول اليومي <b>×${P.daily}</b>`,
+    P.goldWheel ? `🎡 <b>العجلة الذهبية</b> (جوائز أعلى) · ${P.spins} لفات باليوم` : `🎡 <b>${P.spins}</b> لفات عجلة باليوم`,
+    `💸 ${P.fee ? `تحويل بعمولة ${fmt(P.fee)} بس` : 'تحويل نقاط <b>بلا عمولة</b>'}${P.xferMax ? ` (لحد ${fmt(P.xferMax)} باليوم)` : ''}`,
+    '💎 خدمات رشق <b>حصرية</b> لـ VIP',
+    `⚡ <b>${P.orders}</b> طلب رشق باليوم`,
+    '🎧 دعم بأولوية: تذكرتك توصل أول وحدة',
+    '👑 شارة VIP جنب اسمك',
+  ].filter(Boolean).join('\n');
   if (v.active) {
     const d = new Date(v.until + 3 * 3600 * 1000).toISOString().slice(0, 10);
     return ctx.show(`👑 <b>انت VIP</b> 💛\n\n${perks}\n\n📅 فعال لحد: <b>${d}</b> (يتجدد تلقائياً)\nتكدر تلغي التجديد من إعدادات تيليجرام ← النجوم.`, [back()]);
@@ -377,9 +428,9 @@ async function wheel(ctx) {
   if (!w.enabled) return ctx.show('🎡 العجلة متوقفة حالياً.', [back()]);
   const prizes = w.prizes.map((p) => `${fmt(p.points)} نقطة (${p.chance}%)`).join(' · ');
   const rows = w.left ? [[btn('🎡 لف العجلة', 'wspin')]] : [];
-  if (!w.vip && !w.left) rows.push([btn('👑 صير VIP وخذ لفات زيادة', 'vip')]);
+  if (!w.vip && (w.goldOffer || !w.left)) rows.push([btn(w.goldOffer ? `👑 العجلة الذهبية (لحد ${fmt(w.goldOffer)} نقطة)` : '👑 صير VIP وخذ لفات زيادة', 'vip')]);
   rows.push(back());
-  await ctx.show(`🎡 <b>عجلة الحظ</b>\nلفة مجانية كل يوم${w.max > 1 ? ` (${w.max} لـ VIP 👑)` : ''}\n\n🎁 الجوائز: ${prizes}\n\n${w.left ? `عندك <b>${w.left}</b> لفة 👇` : '✅ لفيت اليوم، ارجع باچر.'}`, rows);
+  await ctx.show(`${w.gold ? '👑 <b>العجلة الذهبية</b>' : '🎡 <b>عجلة الحظ</b>'}\nلفة مجانية كل يوم${w.max > 1 ? ` (${w.max} لـ VIP 👑)` : ''}\n\n🎁 الجوائز: ${prizes}\n\n${w.left ? `عندك <b>${w.left}</b> لفة 👇` : '✅ لفيت اليوم، ارجع باچر.'}`, rows);
 }
 async function wheelSpin(ctx) {
   const r = await ctx.api('wheel/spin');
@@ -444,9 +495,9 @@ async function staffTickets(ctx) {
   const r = await ticketsAdmin(ctx, 'tickets/list', {}, ctx.from);
   const lines = r.tickets.slice(0, 10).map((k) => {
     const last = k.messages[k.messages.length - 1];
-    return `#${k.no} · ${k.status === 'open' ? '🔴' : '🟢'} ${escapeHtml(k.user)}\n   ${last ? escapeHtml(last.text.slice(0, 70)) : ''}`;
+    return `${k.vip ? '👑 ' : ''}#${k.no} · ${k.status === 'open' ? '🔴' : '🟢'} ${escapeHtml(k.user)}\n   ${last ? escapeHtml(last.text.slice(0, 70)) : ''}`;
   }).join('\n\n') || 'ماكو تذاكر مفتوحة 🎉';
-  const rows = r.tickets.slice(0, 8).map((k) => [btn(`↩️ رد #${k.no}`, `tk:r:${k.id}`), btn(`✅ إغلاق #${k.no}`, `tk:c:${k.id}`)]);
+  const rows = r.tickets.slice(0, 8).map((k) => [btn(`${k.vip ? '👑 ' : ''}↩️ رد #${k.no}`, `tk:r:${k.id}`), btn(`✅ إغلاق #${k.no}`, `tk:c:${k.id}`)]);
   rows.push(back());
   await ctx.show(`🛟 <b>تذاكر الدعم</b> · ${r.open} مفتوحة${r.rating ? ` · ⭐ ${r.rating.avg} (${r.rating.n} تقييم)` : ''}\n\n${lines}`, rows);
 }
@@ -494,7 +545,7 @@ async function startParam(ctx, me, p) {
     try { await redeem(ctx, p.slice(5)); } catch (e) { if (!(e instanceof ApiError)) throw e; await ctx.show(`❌ ${escapeHtml(e.message)}`, [back()]); }
     return true;
   }
-  const map = { store: 'rashq', rashq: 'rashq', wheel: 'wheel', vip: 'vip', support: 'support', fund: 'fund', stars: 'stars', gift: 'gift', refs: 'refs', transfer: 'xfer' };
+  const map = { news: 'news', store: 'rashq', rashq: 'rashq', wheel: 'wheel', vip: 'vip', support: 'support', fund: 'fund', stars: 'stars', gift: 'gift', refs: 'refs', transfer: 'xfer' };
   if (map[p]) { await route(ctx, me, map[p]); return true; }
   return false;
 }
@@ -503,13 +554,24 @@ async function startParam(ctx, me, p) {
 const COMMANDS = {
   '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders',
   '/ref': 'refs', '/top': 'top:refs', '/stats': 'stats:today', '/support': 'support', '/code': 'code', '/wheel': 'wheel', '/vip': 'vip', '/send': 'xfer',
-  '/tickets': 'tks:staff', '/broadcast': 'bc', '/export': 'export', '/backup': 'backup',
+  '/tickets': 'tks:staff', '/news': 'news', '/broadcast': 'bc', '/export': 'export', '/backup': 'backup',
 };
 
 async function route(ctx, me, data) {
   const [cmd, a, b] = data.split(':');
   switch (cmd) {
     case 'home': await clearState(ctx.c, ctx.from.id); return home(ctx, me);
+    case 'news': return newsList(ctx);
+    case 'nw': {
+      const { updates } = await ctx.api('updates');
+      const u = updates.find((x) => x.id === a);
+      if (!u) return newsList(ctx);
+      return newsSlide(ctx, u, Number(b) || 0, data.split(':')[3] === '1');
+    }
+    case 'nwok': {
+      await ctx.api('updates/seen');
+      return home(ctx, await ctx.api('me'));
+    }
     case 'collect': await clearState(ctx.c, ctx.from.id); return collect(ctx, me);
     case 'daily': return daily(ctx, me);
     case 'dclaim': {
@@ -790,6 +852,7 @@ export async function handleChat(x, update, appUrl) {
 export const BOT_COMMANDS = [
   { command: 'start', description: '🏠 القائمة الرئيسية' },
   { command: 'points', description: '💰 تجميع النقاط' },
+  { command: 'news', description: '🆕 شنو الجديد بالبوت' },
   { command: 'rashq', description: '⚡ الرشق' },
   { command: 'fund', description: '📈 التمويل' },
   { command: 'stars', description: '⭐ شحن نقاط بالنجوم' },

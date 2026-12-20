@@ -1,5 +1,5 @@
 // Mini App API for members. Every call is signed with Telegram initData.
-import { addPoints, displayName, getSettings, isAdmin, isVip, ms, now, oid, round3, upsertUser } from './db.js';
+import { addPoints, displayName, getSettings, isAdmin, isVip, ms, now, oid, round3, upsertUser, vipBoost } from './db.js';
 import { chatUrl, missingForcedChats, newCaptcha, onNewUser, parseRefToken, qualifyReferral, refLink } from './logic.js';
 import { checkMember, userPhotoUrl } from './tg.js';
 import { handleStore } from './store.js';
@@ -7,6 +7,7 @@ import { createStarsInvoice } from './stars.js';
 import { handleFund, openCampaigns } from './fund.js';
 import { bonusState, checkBonus, earnedPoints, leaderboard, levelOf } from './rank.js';
 import { createVipInvoice, discountOf, redeemCoupon, vipView } from './money.js';
+import { markSeen, allUpdates, newsState } from './updates.js';
 import { claimGift, giftOf, spinWheel, transferHistory, transferPoints, transferPreview, transferState, wheelState } from './extras.js';
 import { myTickets, openTicket } from './tickets.js';
 import { prepareShare } from './share.js';
@@ -64,12 +65,13 @@ export async function handleApi(x, path, body, auth) {
       const { user, admin, gate } = await enter(x, auth, s);
       if (gate) return { gate };
       await qualifyReferral(env, c, user).catch(() => {});
-      const [refs, tasks, earned, bonus, orders] = await Promise.all([
+      const [refs, tasks, earned, bonus, orders, news] = await Promise.all([
         c.referrals.countDocuments({ referrerTelegramId: user.telegramId, status: 'qualified' }),
         c.usertasks.countDocuments({ telegramId: user.telegramId, isRevoked: { $ne: true } }),
         earnedPoints(c, user),
         bonusState(c, user, s),
         c.orders.find({ telegramId: user.telegramId }).sort({ createdAt: -1 }).limit(2).toArray(),
+        newsState(c, user).catch(() => null),
       ]);
       return {
         gate: null,
@@ -92,6 +94,8 @@ export async function handleApi(x, path, body, auth) {
         wheel: (() => { const w = wheelState(user, s); return { enabled: w.enabled, left: w.left }; })(),
         transfer: s.transfer_enabled === '1',
         remind: !user.mfNoRemind,
+        news: news ? { latest: news.latest, unseen: news.unseen } : null,
+        whatsNew: news ? news.show : null,
       };
     }
 
@@ -166,7 +170,8 @@ export async function handleApi(x, path, body, auth) {
         if (r.unavailable) throw new ApiError('تعذر التحقق حالياً، حاول بعد شوية', 503, 'UNAVAILABLE');
         if (!r.member) throw new ApiError(task.taskType === 'folder' ? 'أضف المجلد واشترك بقنواته أولاً' : 'اشترك بالقناة أولاً ثم اضغط تحقق', 403, 'NOT_DONE');
       }
-      const reward = round3(task.rewardPoints);
+      // VIP earn more; the amount is kept on the claim so leaving takes back exactly that.
+      const reward = vipBoost(user, s, task.rewardPoints);
       const t = new Date();
       let ok;
       if (prev) {
@@ -179,8 +184,8 @@ export async function handleApi(x, path, body, auth) {
         } catch { ok = false; } // unique (user, task): a second tap at the same moment
       }
       if (!ok) throw new ApiError('أخذت نقاط هاي المهمة من قبل', 409, 'ALREADY');
-      await addPoints(c, user.telegramId, reward, `مهمة: ${task.title}`);
-      return { ok: true, reward, bonus: await checkBonus(c, user, s).catch(() => null) };
+      await addPoints(c, user.telegramId, reward, `مهمة: ${task.title}${reward > round3(task.rewardPoints) ? ' (👑 VIP)' : ''}`);
+      return { ok: true, reward, vip: reward > round3(task.rewardPoints), bonus: await checkBonus(c, user, s).catch(() => null) };
     }
 
     case 'referrals': {
@@ -303,6 +308,15 @@ export async function handleApi(x, path, body, auth) {
     }
 
     // ---------- support tickets
+    case 'updates': {
+      const { user } = await requireUser(x, auth);
+      return { updates: await allUpdates(c, Number(user.mfNewsSeen) || 0) };
+    }
+    case 'updates/seen': {
+      const { user } = await requireUser(x, auth);
+      return markSeen(c, user);
+    }
+
     case 'support': {
       const { user, s } = await requireUser(x, auth);
       return { tickets: await myTickets(c, user), enabled: s.tickets_enabled === '1', support: s.support_user ? String(s.support_user).replace(/^@/, '') : null };

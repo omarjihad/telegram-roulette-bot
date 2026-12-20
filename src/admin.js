@@ -12,6 +12,7 @@ import { applyRefund, syncRefunds } from './stars.js';
 import { couponView, createCoupon, profitStats } from './money.js';
 import { audit, auditList, runBackup, testProof } from './extras.js';
 import { ticketsAdmin } from './tickets.js';
+import { updatesAdmin } from './updates.js';
 import { SEGMENTS, broadcastView, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
 import { campaignStats } from './fund.js';
 import { exportUsers, statsSeries } from './insights.js';
@@ -19,7 +20,7 @@ import { exportUsers, statsSeries } from './insights.js';
 // Admin calls that only read; everything else goes to the audit log.
 const READ_ONLY = new Set([
   'stats', 'stats/period', 'stats/series', 'tasks/list', 'forced/list', 'users/find', 'stars/list', 'settings/get', 'admins/list',
-  'broadcast/status', 'coupons/list', 'audit/list', 'transfers/list', 'tickets/list', 'fund/list', 'fund/stats',
+  'broadcast/status', 'updates/list', 'coupons/list', 'audit/list', 'transfers/list', 'tickets/list', 'fund/list', 'fund/stats',
   'store/panel', 'store/services', 'store/search', 'store/orders',
 ]);
 
@@ -47,7 +48,7 @@ export async function handleAdmin(x, path, body, auth) {
   const role = await isAdmin(env, c, auth.user.id);
   if (!role) throw new ApiError('للمشرفين فقط', 403, 'FORBIDDEN');
   const out = await adminCall(x, path, body, auth, role);
-  if (!READ_ONLY.has(path) && !(path === 'broadcast/create' && body.test)) {
+  if (!READ_ONLY.has(path) && path !== 'updates/upload' && !(path === 'broadcast/create' && body.test)) {
     await audit(c, { telegramId: auth.user.id, username: auth.user.username, firstName: auth.user.first_name }, path, body);
   }
   return out;
@@ -66,6 +67,7 @@ async function adminCall(x, path, body, auth, role) {
   if (path.startsWith('store/')) return handleStoreAdmin(x, path, body);
   if (path.startsWith('fund/')) return handleFundAdmin(x, path, body);
   if (path.startsWith('tickets/')) return ticketsAdmin(x, path, body, auth.user);
+  if (path.startsWith('updates/')) return updatesAdmin(x, path, body, auth.user);
 
   switch (path) {
     case 'stats': {
