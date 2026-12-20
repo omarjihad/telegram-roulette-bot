@@ -7,6 +7,7 @@ import { closeTicket, openTicket, rateTicket, replyTicket, ticketsAdmin } from '
 import { SEGMENTS, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
 import { runBackup } from './extras.js';
 import { exportUsers } from './insights.js';
+import { handleAdmin } from './admin.js';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 // Button colors (Telegram's "style": success = green, primary = blue, danger = red). Older apps just show them plain.
@@ -110,7 +111,7 @@ async function home(ctx, me) {
   if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
   const last = [];
   last.push(btn('💬 الدعم', 'support'));
-  if (me.isAdmin) last.push(btn('📊 الإحصائيات', 'stats:today'));
+  if (me.isAdmin) last.push(btn('📊 الإحصائيات', 'stats:today'), btn('👑 أعضاء VIP', 'vipadm'));
   if (last.length) rows.push(last);
   const vip = me.vip && me.vip.active ? ' 👑' : '';
   await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}${vip}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}${me.gift ? `\n🎁 عندك هدية <b>${fmt(me.gift.points)}</b> نقطة تنتظرك!` : ''}\n\nاختار من الأزرار 👇`, rows);
@@ -538,6 +539,27 @@ async function bcPreview(ctx, d) {
   await ctx.show(`☝️ هاي معاينة الرسالة.\n\n👥 توصل لـ: <b>${SEGMENTS[d.segment]}</b> (${fmt(n)})\n🕐 الوقت: <b>${when}</b>\n⚡ تنرسل 40 رسالة بالدقيقة تقريباً`, [[btn('✅ ابدأ الإذاعة', 'bcgo')], back('home', '❌ إلغاء')]);
 }
 
+// ---------- 👑 VIP for anyone (admins): /givevip @user 30 · /givevip me forever · /givevip 123 0
+const VIP_DAYS = [['7', '7 أيام'], ['30', 'شهر'], ['90', '3 أشهر'], ['365', 'سنة'], ['forever', '♾ دائم']];
+async function giveVip(ctx, me, who, days) {
+  const auth = { user: ctx.from };
+  try {
+    const r = await handleAdmin(ctx, 'users/vip', { q: who, days: days === 'forever' || days === 'دائم' ? 'forever' : Number(days) || 0 }, auth);
+    const when = r.forever ? '♾ دائم' : r.until ? `لحد ${new Date(r.until + 3 * 3600_000).toISOString().slice(0, 10)}` : '⛔ انتهى';
+    await ctx.show(`👑 <b>${r.until ? 'تفعّل VIP' : 'انشال VIP'}</b>\n\n👤 ${escapeHtml(r.name)} (<code>${r.id}</code>)\n📅 ${when}${r.until && r.id !== ctx.from.id ? '\n📩 وصله إشعار بالهدية' : ''}`, [[btn('👑 أعضاء VIP', 'vipadm')], back()]);
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    await ctx.show(`❌ ${escapeHtml(e.message)}`, [back('vipadm')]);
+  }
+}
+async function vipAdmin(ctx) {
+  const r = await handleAdmin(ctx, 'vip/list', {}, { user: ctx.from });
+  const SRC = { paid: '⭐', gift: '🎁', other: '•' };
+  const lines = r.members.slice(0, 15).map((m) => `${SRC[m.source]} ${escapeHtml(m.name)} · ${m.forever ? '♾ دائم' : new Date(m.until + 3 * 3600_000).toISOString().slice(0, 10)}`).join('\n') || 'ماكو أعضاء VIP بعد.';
+  await ctx.show(`👑 <b>أعضاء VIP</b> · ${r.total}\n⭐ دافع · 🎁 هدية من الإدارة\n\n${lines}\n\n<b>تفعيل لأي شخص:</b>\n<code>/givevip @user 30</code> (أيام)\n<code>/givevip 123456 forever</code> (دائم)\n<code>/givevip @user 0</code> (إنهاء)\n\n<b>لنفسك</b> 👇`,
+    [VIP_DAYS.slice(0, 3).map(([d, t]) => btn(t, `gv:${d}`)), VIP_DAYS.slice(3).map(([d, t]) => btn(t, `gv:${d}`)), back()]);
+}
+
 // ---------- start parameters (t.me/bot?start=…)
 async function startParam(ctx, me, p) {
   if (!p) return false;
@@ -724,6 +746,14 @@ async function route(ctx, me, data) {
       const r = await exportUsers(ctx, ctx.from.id, 'all', segmentQuery('all'));
       return ctx.toast(r.text);
     }
+    case 'gv': { // admin: VIP for themselves from the buttons
+      if (!me.isAdmin) return home(ctx, me);
+      return giveVip(ctx, me, 'me', a);
+    }
+    case 'vipadm': {
+      if (!me.isAdmin) return home(ctx, me);
+      return vipAdmin(ctx);
+    }
     case 'backup': {
       if (!me.isAdmin || me.role !== 'owner') return home(ctx, me);
       await runBackup(ctx, { force: true });
@@ -839,6 +869,10 @@ export async function handleChat(x, update, appUrl) {
     const text = msg.text || '';
     const cmd = text.split(/[\s@]/)[0];
     if (cmd === '/start' && (await startParam(ctx, me, text.split(/\s+/)[1] || ''))) return;
+    if (cmd === '/givevip' && me.isAdmin) {
+      const [, who, days] = text.trim().split(/\s+/);
+      return who ? giveVip(ctx, me, who, days || '30') : vipAdmin(ctx);
+    }
     if (COMMANDS[cmd]) return route(ctx, me, COMMANDS[cmd]);
     if (await anyMessage(ctx, me, msg)) return;
     if (text && (await typed(ctx, me, text))) return;

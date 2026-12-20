@@ -56,6 +56,12 @@ export function vipView(s, user) {
       exclusive: 0,
       priority: true,
     },
+    // What a normal member has, for the comparison table.
+    normal: {
+      fee: round3(Number(s.transfer_fee) || 0),
+      xferMax: round3(Number(s.transfer_daily_max) || 0),
+      orders: Number(s.store_daily_limit) || 0,
+    },
   };
 }
 
@@ -184,3 +190,63 @@ export async function profitStats(c, s, from, to) {
 }
 
 export const todayKey = () => baghdadDay();
+
+// ---------- VIP given by the admins (to anyone, themselves included)
+const FOREVER = Date.UTC(2099, 11, 31);
+export const isForever = (u) => !!(u && u.vipUntil && new Date(u.vipUntil).getTime() >= FOREVER - DAY);
+
+/**
+ * days > 0 adds days (on top of what's left), 'forever' makes it permanent, 0 ends it.
+ * Returns { until, forever }.
+ */
+export async function grantVip({ env, c }, admin, u, days, { notify = true } = {}) {
+  const t = new Date();
+  if (days === 'forever' || days === 'دائم' || Number(days) >= 36500) {
+    await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: new Date(FOREVER), vipSince: u.vipSince || t, vipGift: { by: admin.id, at: t, days: 'forever' } } });
+    if (notify) await sendMessage(env, c, u.telegramId, `👑 <b>هدية من الإدارة!</b>\n\nصرت <b>VIP دائم</b> 💛 كل مزايا VIP مفتوحة إلك للأبد:\n🔻 خصم على الرشق · 💰 نقاط أكثر · ⭐ بونص شحن · 🎡 العجلة الذهبية · 💸 تحويل أرخص · 💎 خدمات حصرية`);
+    return { until: FOREVER, forever: true };
+  }
+  const n = Math.floor(Number(days) || 0);
+  if (n <= 0) {
+    await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: null }, $unset: { vipGift: '', vipSince: '' } });
+    return { until: null, forever: false };
+  }
+  if (isForever(u)) return { until: FOREVER, forever: true }; // already forever: days can't shorten it (end it first)
+  const from = isVip(u) && !isForever(u) ? new Date(u.vipUntil).getTime() : Date.now();
+  const until = from + n * DAY;
+  await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: new Date(until), vipSince: u.vipSince || t, vipGift: { by: admin.id, at: t, days: n } } });
+  if (notify) await sendMessage(env, c, u.telegramId, `👑 <b>هدية من الإدارة!</b>\n\nصرت <b>VIP</b> لمدة <b>${n}</b> يوم 🎉\n🔻 خصم على الرشق · 💰 نقاط أكثر · ⭐ بونص شحن · 🎡 العجلة الذهبية · 💸 تحويل أرخص · 💎 خدمات حصرية`);
+  return { until, forever: false };
+}
+
+export async function vipMembers(c) {
+  const now = new Date();
+  const list = await c.users.find({ vipUntil: { $gt: now } }).sort({ vipUntil: -1 }).limit(100).project({ telegramId: 1, username: 1, firstName: 1, lastName: 1, vipUntil: 1, vipSince: 1, vipGift: 1 }).toArray();
+  const paid = new Set((await c.payments.distinct('telegramId', { kind: 'vip', refunded: { $ne: true }, telegramId: { $in: list.map((u) => u.telegramId) } })));
+  return {
+    total: list.length,
+    members: list.map((u) => ({
+      id: u.telegramId, name: displayName(u), until: new Date(u.vipUntil).getTime(), forever: isForever(u),
+      source: paid.has(u.telegramId) ? 'paid' : u.vipGift ? 'gift' : 'other',
+    })),
+  };
+}
+
+/** For the VIP page: what being VIP gave this member so far. */
+export async function vipStats(c, user) {
+  if (!isVip(user)) return null;
+  const since = user.vipSince ? new Date(user.vipSince) : new Date(0);
+  const [disc, gifts] = await Promise.all([
+    c.orders.aggregate([{ $match: { telegramId: user.telegramId, createdAt: { $gte: since }, full: { $gt: 0 } } }, { $group: { _id: null, s: { $sum: { $subtract: ['$full', '$cost'] } } } }]).toArray(),
+    c.ledger.aggregate([{ $match: { telegramId: user.telegramId, createdAt: { $gte: since }, reason: { $regex: 'VIP' } } }, { $group: { _id: null, s: { $sum: '$amount' } } }]).toArray(),
+  ]);
+  const forever = isForever(user);
+  return {
+    saved: round3(disc[0] ? disc[0].s : 0),
+    extra: round3(gifts[0] ? gifts[0].s : 0),
+    forever,
+    daysLeft: forever ? null : Math.max(0, Math.ceil((new Date(user.vipUntil).getTime() - Date.now()) / DAY)),
+    since: since.getTime(),
+    gift: !!user.vipGift,
+  };
+}
