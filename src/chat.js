@@ -21,6 +21,11 @@ const styleOf = (text) => (STYLE.find(([re]) => re.test(text)) || [])[1];
 const withStyle = (b) => { const st = styleOf(b.text); return st ? { ...b, style: st } : b; };
 const btn = (text, data) => withStyle({ text, callback_data: data });
 const url = (text, u) => withStyle({ text, url: u });
+// A button with a chosen color (green / blue / red), for menus laid out by hand.
+const G = (text, data) => ({ text, callback_data: data, style: 'success' });
+const B = (text, data) => ({ text, callback_data: data, style: 'primary' });
+const D = (text, data) => ({ text, callback_data: data, style: 'danger' });
+const P = (text, data) => ({ text, callback_data: data }); // plain
 const back = (to = 'home', text = '🔙 رجوع') => [btn(text, to)];
 const ORDER = { pending: '⏳ بالانتظار', processing: '⏳ قيد التنفيذ', completed: '✅ اكتمل', partial: '⚠️ جزئي', canceled: '❌ ملغي', failed: '❌ فشل' };
 const FUND = { active: '⏳ شغال', completed: '✅ اكتمل', canceled: '⛔ ملغي' };
@@ -97,23 +102,21 @@ async function winToast(ctx, r) {
 async function home(ctx, me) {
   // A new update the member hasn't gone through yet: show it first, to the end.
   if (me.whatsNew) return newsSlide(ctx, me.whatsNew, 0, true);
-  const rows = [
-    [btn('💰 تجميع النقاط', 'collect'), btn('⚡ الرشق', 'rashq')],
-    [btn('📈 التمويل', 'fund'), btn('⭐ شحن نقاط', 'stars')],
-    [btn('👤 حسابي', 'acct'), btn('📦 طلباتي', 'orders')],
-  ];
-  if (me.gift) rows.unshift([btn(`🎁 استلم هديتك (${fmt(me.gift.points)} نقطة)`, 'gift')]);
-  const extra = [];
-  if (me.wheel && me.wheel.enabled) extra.push(btn(`🎡 عجلة الحظ${me.wheel.left ? ' 🔴' : ''}`, 'wheel'));
-  if (me.vip && me.vip.enabled) extra.push(btn(me.vip.active ? '👑 VIP مالتي' : '👑 صير VIP', 'vip'));
-  if (extra.length) rows.push(extra);
-  rows.push([btn('🎟 كود هدية', 'code'), ...(me.transfer ? [btn('🔁 تحويل نقاط', 'xfer')] : [])]);
-  rows.push([...(me.leaderboard ? [btn('🏆 المتصدرين', 'top:refs')] : []), btn(`🆕 التحديثات${me.news && me.news.unseen ? ' 🔴' : ''}`, 'news')]);
-  if (ctx.appUrl) rows.push([withStyle({ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl } })]);
-  const last = [];
-  last.push(btn('💬 الدعم', 'support'));
-  if (me.isAdmin) last.push(btn('📊 الإحصائيات', 'stats:today'), btn('👑 أعضاء VIP', 'vipadm'));
-  if (last.length) rows.push(last);
+  // Laid out by topic, up to 3 a line; each line has its own color.
+  const on = (x) => !!x;
+  const rows = [[P(`💰 نقاطك : ${fmt(me.user.points)}`, 'pts')]];
+  if (me.gift) rows.push([G(`🎁 استلم هديتك (${fmt(me.gift.points)} نقطة)`, 'gift')]);
+  rows.push([B('⚡ الرشق', 'rashq'), B('📈 التمويل', 'fund'), B('📦 طلباتي', 'orders')]); // spend
+  rows.push([G('💰 تجميع النقاط', 'collect'), G('🔥 الدخول اليومي', 'daily'), G('👥 الإحالات', 'refs')]); // earn
+  rows.push([P('⭐ شحن نقاط', 'stars'), ...(on(me.vip && me.vip.enabled) ? [P(me.vip.active ? '👑 VIP مالتي' : '👑 صير VIP', 'vip')] : []), P('🎟 كود هدية', 'code')]); // buy
+  const fun = [];
+  if (me.wheel && me.wheel.enabled) fun.push(B(`🎡 العجلة${me.wheel.left ? ' 🔴' : ''}`, 'wheel'));
+  if (me.leaderboard) fun.push(B('🏆 المتصدرين', 'top:refs'));
+  if (me.transfer) fun.push(B('🔁 تحويل نقاط', 'xfer'));
+  if (fun.length) rows.push(fun);
+  rows.push([P('👤 حسابي', 'acct'), P(`🆕 التحديثات${me.news && me.news.unseen ? ' 🔴' : ''}`, 'news'), P('💬 الدعم', 'support')]); // me
+  if (ctx.appUrl) rows.push([{ text: '📱 فتح التطبيق', web_app: { url: ctx.appUrl }, style: 'success' }]);
+  if (me.isAdmin) rows.push([D('🛠 لوحة الأدمن', 'adm'), D('🧑‍💻 أوامر المطورين', 'dev')]);
   const vip = me.vip && me.vip.active ? ' 👑' : '';
   await ctx.show(`🏠 <b>القائمة الرئيسية</b>\n\n👋 أهلاً ${escapeHtml(me.user.name)}${vip}\n💰 رصيدك: <b>${fmt(me.user.points)}</b> نقطة${levelLine(me)}${bonusLine(me.bonus)}${me.gift ? `\n🎁 عندك هدية <b>${fmt(me.gift.points)}</b> نقطة تنتظرك!` : ''}\n\nاختار من الأزرار 👇`, rows);
 }
@@ -124,7 +127,7 @@ async function stats(ctx, me, name) {
   const r = range(STAT_TABS.some(([k]) => k === name) ? name : 'today');
   const st = await periodStats(ctx.c, r.from, r.to);
   const tabs = STAT_TABS.map(([k, l]) => btn(k === name ? `• ${l} •` : l, `stats:${k}`));
-  await ctx.show(statsText(r.title, st), [tabs.slice(0, 3), tabs.slice(3), back()]);
+  await ctx.show(statsText(r.title, st), [tabs.slice(0, 3), tabs.slice(3), back('dev')]);
 }
 
 async function collect(ctx, me) {
@@ -538,7 +541,7 @@ async function giveVip(ctx, me, who, days) {
   try {
     const r = await handleAdmin(ctx, 'users/vip', { q: who, days: days === 'forever' || days === 'دائم' ? 'forever' : Number(days) || 0 }, auth);
     const when = r.forever ? '♾ دائم' : r.until ? `لحد ${new Date(r.until + 3 * 3600_000).toISOString().slice(0, 10)}` : '⛔ انتهى';
-    await ctx.show(`👑 <b>${r.until ? 'تفعّل VIP' : 'انشال VIP'}</b>\n\n👤 ${escapeHtml(r.name)} (<code>${r.id}</code>)\n📅 ${when}${r.until && r.id !== ctx.from.id ? '\n📩 وصله إشعار بالهدية' : ''}`, [[btn('👑 أعضاء VIP', 'vipadm')], back()]);
+    await ctx.show(`👑 <b>${r.until ? 'تفعّل VIP' : 'انشال VIP'}</b>\n\n👤 ${escapeHtml(r.name)} (<code>${r.id}</code>)\n📅 ${when}${r.until && r.id !== ctx.from.id ? '\n📩 وصله إشعار بالهدية' : ''}`, [[B('👑 منح VIP ثاني', 'av'), B('👥 أعضاء VIP', 'vipadm')], ADM_BACK]);
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
     await ctx.show(`❌ ${escapeHtml(e.message)}`, [back('vipadm')]);
@@ -549,7 +552,130 @@ async function vipAdmin(ctx) {
   const SRC = { paid: '⭐', gift: '🎁', other: '•' };
   const lines = r.members.slice(0, 15).map((m) => `${SRC[m.source]} ${escapeHtml(m.name)} · ${m.forever ? '♾ دائم' : new Date(m.until + 3 * 3600_000).toISOString().slice(0, 10)}`).join('\n') || 'ماكو أعضاء VIP بعد.';
   await ctx.show(`👑 <b>أعضاء VIP</b> · ${r.total}\n⭐ دافع · 🎁 هدية من الإدارة\n\n${lines}\n\n<b>تفعيل لأي شخص:</b>\n<code>/givevip @user 30</code> (أيام)\n<code>/givevip 123456 forever</code> (دائم)\n<code>/givevip @user 0</code> (إنهاء)\n\n<b>لنفسك</b> 👇`,
-    [VIP_DAYS.slice(0, 3).map(([d, t]) => btn(t, `gv:${d}`)), VIP_DAYS.slice(3).map(([d, t]) => btn(t, `gv:${d}`)), back()]);
+    [VIP_DAYS.slice(0, 3).map(([d, t]) => G(t, `gv:${d}`)), VIP_DAYS.slice(3).map(([d, t]) => G(t, `gv:${d}`)), [B('👑 منح VIP لشخص', 'av')], ADM_BACK]);
+}
+
+// ---------- 🛠 admin panel (admins + owner): broadcast, forced channels, give/take points, VIP, codes, bans
+const adm = (ctx, path, body) => handleAdmin(ctx, path, body, { user: ctx.from });
+const ADM_BACK = [B('🛠 لوحة الأدمن', 'adm'), P('🏠 الرئيسية', 'home')];
+async function adminPanel(ctx, me) {
+  await clearState(ctx.c, ctx.from.id);
+  const [users, forced, vips] = await Promise.all([
+    ctx.c.users.countDocuments({}), ctx.c.forced.countDocuments({ isActive: { $ne: false } }), ctx.c.users.countDocuments({ vipUntil: { $gt: new Date() } }),
+  ]);
+  await ctx.show(`🛠 <b>لوحة الأدمن</b>\n\n👥 الأعضاء: <b>${fmt(users)}</b> · 👑 VIP: <b>${fmt(vips)}</b> · 📢 قنوات إجبارية: <b>${fmt(forced)}</b>\n\nاختار 👇`, [
+    [G('📣 الإذاعة', 'bc'), G('📢 الاشتراك الإجباري', 'afs')],
+    [B('➕ منح نقاط', 'ap:1'), D('➖ خصم نقاط', 'ap:-1')],
+    [B('👑 منح VIP', 'av'), B('👥 أعضاء VIP', 'vipadm')],
+    [P('🎟 كود هدية جديد', 'acp'), P('🔍 معلومات عضو', 'au'), P('📩 رسالة لعضو', 'am')],
+    [D('🚫 حظر عضو', 'ab:1'), G('✅ فك حظر', 'ab:0')],
+    [D('🧑‍💻 أوامر المطورين', 'dev'), P('🔙 رجوع', 'home')],
+  ]);
+}
+async function devPanel(ctx, me) {
+  await clearState(ctx.c, ctx.from.id);
+  const rows = [
+    [B('📊 الإحصائيات', 'stats:today'), B('🛟 تذاكر الدعم', 'tks:staff')],
+    [P('📤 تصدير الأعضاء', 'export'), ...(me.role === 'owner' ? [P('💾 نسخة احتياطية', 'backup')] : [])],
+  ];
+  if (ctx.appUrl) rows.push([{ text: '⚙️ لوحة الإدارة الكاملة (التطبيق)', web_app: { url: ctx.appUrl + (ctx.appUrl.includes('?') ? '&' : '?') + 'tab=admin' }, style: 'success' }]);
+  rows.push(ADM_BACK);
+  await ctx.show(`🧑‍💻 <b>أوامر المطورين</b>\n\n<b>أوامر تكتبها بالمحادثة:</b>\n/broadcast · إذاعة\n/givevip @user 30 · VIP (forever = دائم، 0 = إنهاء)\n/stats · الإحصائيات\n/tickets · تذاكر الدعم\n/export · تصدير الأعضاء${me.role === 'owner' ? '\n/backup · نسخة احتياطية' : ''}\n\nالمهام وخدمات الرشق والإعدادات من لوحة الإدارة الكاملة بالتطبيق.`, rows);
+}
+const ASK = {
+  a_pts: (d) => d.q ? `${d.sign > 0 ? '➕ <b>منح نقاط</b>' : '➖ <b>خصم نقاط</b>'} لـ <code>${d.q}</code>\n\nدز العدد، وإذا تريد السبب بعده:\n<code>10 هدية مسابقة</code>`
+    : `${d.sign > 0 ? '➕ <b>منح نقاط</b>' : '➖ <b>خصم نقاط</b>'}\n\nدز اليوزر أو الآيدي والعدد، وإذا تريد السبب بعدهم:\n<code>@user 10 هدية مسابقة</code>\n\nيوصله إشعار بالبوت.`,
+  a_vip: () => '👑 <b>منح VIP</b>\n\nدز اليوزر أو الآيدي والمدة:\n<code>@user 30</code> (أيام)\n<code>@user forever</code> (دائم)\n<code>@user 0</code> (إنهاء)\n<code>me forever</code> (لنفسك)',
+  a_cp: (d) => `🎟 <b>كود ${d.type === 'discount' ? 'خصم' : 'نقاط'} جديد</b>\n\nدز ${d.type === 'discount' ? 'نسبة الخصم %' : 'عدد النقاط'} وعدد الاستخدامات، وإذا تريد عدد الأيام والكود نفسه:\n<code>${d.type === 'discount' ? '20' : '5'} 50</code>\n<code>${d.type === 'discount' ? '20' : '5'} 50 7 EID2027</code>`,
+  a_find: () => '🔍 <b>معلومات عضو</b>\n\nدز اليوزر أو الآيدي:',
+  a_msg: () => '📩 <b>رسالة لعضو</b>\n\nدز اليوزر أو الآيدي، وبعده بنفس الرسالة الكلام:\n<code>@user هلا، طلبك اكتمل</code>',
+  a_ban: (d) => d.ban ? '🚫 <b>حظر عضو</b>\n\nدز اليوزر أو الآيدي، وإذا تريد السبب بعده:\n<code>@user غش بالإحالات</code>' : '✅ <b>فك حظر</b>\n\nدز اليوزر أو الآيدي:',
+  a_fadd: () => '📢 <b>إضافة قناة إجبارية</b>\n\nأول شي ضيف البوت أدمن بالقناة أو الكروب.\nبعدها دز يوزرها (<code>@channel</code>) أو آيديها، أو حوّل منشور منها هنا.\n\nإذا القناة خاصة، دز الآيدي ورابط الدعوة بعده:\n<code>-100123456 https://t.me/+abc</code>',
+};
+async function askAdmin(ctx, step, data = {}) {
+  await setState(ctx.c, ctx.from.id, step, data);
+  await ctx.show(ASK[step](data), [[P('❌ إلغاء', 'adm')]]);
+}
+async function userCard(ctx, q) {
+  const { user: u } = await adm(ctx, 'users/find', { q });
+  const day = (t) => (t ? new Date(t + 3 * 3600_000).toISOString().slice(0, 10) : '—');
+  await ctx.show(`👤 <b>${escapeHtml(u.name)}</b> (<code>${u.id}</code>)\n\n💰 النقاط: <b>${fmt(u.points)}</b>\n👥 الإحالات: ${fmt(u.refs)} · 🎯 المهام: ${fmt(u.tasks)} · 📈 تمويلات: ${fmt(u.campaigns)}\n📅 دخل: ${day(u.createdAt)} · آخر ظهور: ${day(u.lastSeen)}${u.banned ? `\n🚫 <b>محظور</b>${u.banReason ? ': ' + escapeHtml(u.banReason) : ''}` : ''}${u.blocked ? '\n⛔ حاظر البوت' : ''}`, [
+    [B('➕ منح نقاط', `ap:1:${u.id}`), D('➖ خصم نقاط', `ap:-1:${u.id}`)],
+    [B('👑 VIP شهر', `avu:${u.id}:30`), B('👑 VIP دائم', `avu:${u.id}:forever`), P('⛔ إنهاء VIP', `avu:${u.id}:0`)],
+    [u.banned ? G('✅ فك الحظر', `abu:${u.id}:0`) : D('🚫 حظر', `abu:${u.id}:1`)],
+    ADM_BACK,
+  ]);
+}
+async function forcedPanel(ctx) {
+  await clearState(ctx.c, ctx.from.id);
+  const { chats } = await adm(ctx, 'forced/list', {});
+  const lines = chats.map((ch, i) => `${i + 1}. ${ch.active === false ? '⏸' : '✅'} ${escapeHtml(ch.title || ch.chat_id)} <code>${ch.chat_id}</code>`).join('\n') || 'ماكو قنوات إجبارية هسه.';
+  const rows = chats.slice(0, 10).map((ch) => [P(`🗑 حذف ${String(ch.title || ch.chat_id).slice(0, 28)}`, `afd:${ch.chat_id}`)]);
+  rows.unshift([G('➕ إضافة قناة', 'afa')]);
+  rows.push(ADM_BACK);
+  await ctx.show(`📢 <b>الاشتراك الإجباري</b>\n\nالأعضاء لازم يشتركون بهاي القنوات قبل ما يستخدمون البوت:\n\n${lines}`, rows);
+}
+const splitWho = (t) => { const m = String(t).trim().match(/^(\S+)\s*([\s\S]*)$/); return m ? [m[1], m[2].trim()] : ['', '']; };
+/** Admin typing steps. Returns true if used. */
+async function adminTyped(ctx, me, st, msg) {
+  if (!st.step.startsWith('a_') || !me.isAdmin) return false;
+  const t = String(msg.text || msg.caption || '').trim();
+  try {
+    if (st.step === 'a_fadd') {
+      const fc = msg.forward_from_chat || (msg.forward_origin && msg.forward_origin.chat);
+      const [chat, link] = fc ? [String(fc.id), ''] : splitWho(t);
+      if (!chat) return true;
+      await adm(ctx, 'forced/add', { chat, url: link });
+      await forcedPanel(ctx);
+      return true;
+    }
+    if (!t) { await ctx.show('✍️ دز كلام مو صورة أو ملف.', [[P('❌ إلغاء', 'adm')]]); return true; }
+    if (st.step === 'a_pts') {
+      const d = st.data;
+      const [who, rest] = d.q ? [String(d.q), t] : splitWho(t);
+      const [num, reason] = splitWho(rest);
+      const n = Number(String(num).replace(/[^\d.]/g, ''));
+      if (!(n > 0)) { await ctx.show('❌ اكتب العدد صح، مثلاً: <code>' + (d.q ? '10' : '@user 10') + '</code>', [[P('❌ إلغاء', 'adm')]]); return true; }
+      const r = await adm(ctx, 'users/points', { q: who, amount: d.sign > 0 ? n : -n, reason, notify: true });
+      await clearState(ctx.c, ctx.from.id);
+      await ctx.show(`${d.sign > 0 ? '➕ انضافت' : '➖ انخصمت'} <b>${fmt(n)}</b> نقطة ${d.sign > 0 ? 'لـ' : 'من'} <code>${escapeHtml(who)}</code>\n💰 رصيده هسه: <b>${fmt(r.points)}</b>\n📩 وصله إشعار.`, [[P('🔁 مرة ثانية', `ap:${d.sign}`), ...ADM_BACK]]);
+      return true;
+    }
+    if (st.step === 'a_vip') {
+      const [who, days] = splitWho(t);
+      await clearState(ctx.c, ctx.from.id);
+      await giveVip(ctx, me, who, days || '30');
+      return true;
+    }
+    if (st.step === 'a_cp') {
+      const [value, uses, days, code] = t.split(/\s+/);
+      const r = await adm(ctx, 'coupons/create', { type: st.data.type, value: Number(value), maxUses: Number(uses) || 1, days: Number(days) || 0, code: code || '' });
+      await clearState(ctx.c, ctx.from.id);
+      await ctx.show(`🎟 <b>انعمل الكود</b>\n\n<code>${r.code}</code>\n${st.data.type === 'discount' ? `خصم ${fmt(value)}%` : `${fmt(value)} نقطة`} · ${fmt(Number(uses) || 1)} استخدام${Number(days) > 0 ? ` · ينتهي بعد ${days} يوم` : ''}${r.link ? `\n\n🔗 رابط مباشر:\n${r.link}` : ''}`, [[P('🎟 كود ثاني', 'acp'), ...ADM_BACK]]);
+      return true;
+    }
+    if (st.step === 'a_find') { await clearState(ctx.c, ctx.from.id); await userCard(ctx, t); return true; }
+    if (st.step === 'a_msg') {
+      const [who, text] = splitWho(t);
+      if (!text) { await ctx.show('❌ اكتب الرسالة بعد اليوزر: <code>@user الكلام</code>', [[P('❌ إلغاء', 'adm')]]); return true; }
+      await adm(ctx, 'users/message', { q: who, text });
+      await clearState(ctx.c, ctx.from.id);
+      await ctx.show(`✅ وصلت رسالتك لـ <code>${escapeHtml(who)}</code>`, [[P('📩 رسالة ثانية', 'am'), ...ADM_BACK]]);
+      return true;
+    }
+    if (st.step === 'a_ban') {
+      const [who, reason] = splitWho(t);
+      await adm(ctx, 'users/ban', { q: who, ban: !!st.data.ban, reason });
+      await clearState(ctx.c, ctx.from.id);
+      await ctx.show(st.data.ban ? `🚫 انحظر <code>${escapeHtml(who)}</code>` : `✅ انفك الحظر عن <code>${escapeHtml(who)}</code>`, [ADM_BACK]);
+      return true;
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    await ctx.show(`❌ ${escapeHtml(e.message)}\n\nجرّب مرة ثانية، أو ألغي:`, [[P('❌ إلغاء', 'adm')]]);
+    return true;
+  }
+  return false;
 }
 
 // ---------- start parameters (t.me/bot?start=…)
@@ -568,7 +694,7 @@ async function startParam(ctx, me, p) {
 const COMMANDS = {
   '/start': 'home', '/menu': 'home', '/points': 'collect', '/rashq': 'rashq', '/fund': 'fund', '/stars': 'stars', '/me': 'acct', '/orders': 'orders',
   '/ref': 'refs', '/top': 'top:refs', '/stats': 'stats:today', '/support': 'support', '/code': 'code', '/wheel': 'wheel', '/vip': 'vip', '/send': 'xfer',
-  '/tickets': 'tks:staff', '/news': 'news', '/broadcast': 'bc', '/export': 'export', '/backup': 'backup',
+  '/tickets': 'tks:staff', '/news': 'news', '/broadcast': 'bc', '/export': 'export', '/backup': 'backup', '/admin': 'adm', '/dev': 'dev',
 };
 
 async function route(ctx, me, data) {
@@ -739,6 +865,35 @@ async function route(ctx, me, data) {
       const r = await exportUsers(ctx, ctx.from.id, 'all', segmentQuery('all'));
       return ctx.toast(r.text);
     }
+    case 'pts': {
+      const L = me.level;
+      return ctx.toast(`💰 رصيدك: ${fmt(me.user.points)} نقطة${L ? `\n${L.icon} المستوى ${L.name}${L.next ? `\nباقي ${fmt(L.next.need)} نقطة لـ${L.next.name}` : ''}` : ''}`, true);
+    }
+    // 🛠 admin panel
+    case 'adm': return me.isAdmin ? adminPanel(ctx, me) : home(ctx, me);
+    case 'dev': return me.isAdmin ? devPanel(ctx, me) : home(ctx, me);
+    case 'ap': return me.isAdmin ? askAdmin(ctx, 'a_pts', { sign: a === '-1' ? -1 : 1, q: b || null }) : home(ctx, me);
+    case 'av': return me.isAdmin ? askAdmin(ctx, 'a_vip') : home(ctx, me);
+    case 'avu': { if (!me.isAdmin) return home(ctx, me); await giveVip(ctx, me, a, b); return; }
+    case 'acp': return me.isAdmin ? ctx.show('🎟 <b>كود هدية جديد</b>\n\nشنو نوع الكود؟', [[G('💰 نقاط', 'acpt:points'), B('🔻 خصم على الرشق', 'acpt:discount')], ADM_BACK]) : home(ctx, me);
+    case 'acpt': return me.isAdmin ? askAdmin(ctx, 'a_cp', { type: a === 'discount' ? 'discount' : 'points' }) : home(ctx, me);
+    case 'au': return me.isAdmin ? askAdmin(ctx, 'a_find') : home(ctx, me);
+    case 'am': return me.isAdmin ? askAdmin(ctx, 'a_msg') : home(ctx, me);
+    case 'ab': return me.isAdmin ? askAdmin(ctx, 'a_ban', { ban: a === '1' }) : home(ctx, me);
+    case 'abu': {
+      if (!me.isAdmin) return home(ctx, me);
+      await adm(ctx, 'users/ban', { q: a, ban: b === '1' });
+      await ctx.toast(b === '1' ? '🚫 انحظر' : '✅ انفك الحظر');
+      return userCard(ctx, a);
+    }
+    case 'afs': return me.isAdmin ? forcedPanel(ctx) : home(ctx, me);
+    case 'afa': return me.isAdmin ? askAdmin(ctx, 'a_fadd') : home(ctx, me);
+    case 'afd': {
+      if (!me.isAdmin) return home(ctx, me);
+      await adm(ctx, 'forced/delete', { chatId: data.slice(4) });
+      await ctx.toast('🗑 انحذفت');
+      return forcedPanel(ctx);
+    }
     case 'gv': { // admin: VIP for themselves from the buttons
       if (!me.isAdmin) return home(ctx, me);
       return giveVip(ctx, me, 'me', a);
@@ -809,6 +964,7 @@ async function typed(ctx, me, text) {
 async function anyMessage(ctx, me, msg) {
   const st = await getState(ctx.c, ctx.from.id);
   if (!st) return false;
+  if (await adminTyped(ctx, me, st, msg)) return true;
   if (st.step === 'ticket') {
     const r = await openTicket(ctx, { telegramId: ctx.from.id, ...ctx.from, firstName: ctx.from.first_name, lastName: ctx.from.last_name }, { msg, ticketId: st.data.id });
     await setState(ctx.c, ctx.from.id, 'ticket', { id: r.id });
