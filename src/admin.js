@@ -9,7 +9,7 @@ import { periodStats, range } from './notify.js';
 const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
 import { handleFundAdmin } from './fund.js';
 import { applyRefund, syncRefunds } from './stars.js';
-import { couponView, createCoupon, profitStats } from './money.js';
+import { couponView, createCoupon, grantVip, profitStats, vipMembers } from './money.js';
 import { audit, auditList, runBackup, testProof } from './extras.js';
 import { ticketsAdmin } from './tickets.js';
 import { updatesAdmin } from './updates.js';
@@ -20,7 +20,7 @@ import { exportUsers, statsSeries } from './insights.js';
 // Admin calls that only read; everything else goes to the audit log.
 const READ_ONLY = new Set([
   'stats', 'stats/period', 'stats/series', 'tasks/list', 'forced/list', 'users/find', 'stars/list', 'settings/get', 'admins/list',
-  'broadcast/status', 'updates/list', 'coupons/list', 'audit/list', 'transfers/list', 'tickets/list', 'fund/list', 'fund/stats',
+  'broadcast/status', 'vip/list', 'updates/list', 'coupons/list', 'audit/list', 'transfers/list', 'tickets/list', 'fund/list', 'fund/stats',
   'store/panel', 'store/services', 'store/search', 'store/orders',
 ]);
 
@@ -113,19 +113,13 @@ async function adminCall(x, path, body, auth, role) {
 
     // ---------- VIP by hand (gift a month, or end it)
     case 'users/vip': {
-      const u = await findUser(c, body.q);
-      const days = Math.floor(Number(body.days) || 0);
-      if (days > 0) {
-        const from = u.vipUntil && new Date(u.vipUntil).getTime() > Date.now() ? new Date(u.vipUntil).getTime() : Date.now();
-        const until = new Date(from + days * 24 * 3600 * 1000);
-        await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: until, vipSince: u.vipSince || t } });
-        if (body.notify !== false) await sendMessage(env, c, u.telegramId, `👑 <b>هدية من الإدارة!</b>
-صرت VIP لمدة ${days} يوم: خصم على الرشق، الدخول اليومي مضاعف، ولفات عجلة زيادة 🎉`);
-        return { ok: true, until: until.getTime() };
-      }
-      await c.users.updateOne({ _id: u._id }, { $set: { vipUntil: null } });
-      return { ok: true, until: null };
+      // q 'me' (or empty with self) = the admin themself.
+      const u = String(body.q || '').trim() === 'me' || body.self ? await c.users.findOne({ telegramId: auth.user.id }) : await findUser(c, body.q);
+      if (!u) throw new ApiError('افتح البوت مرة وحدة أولاً', 404);
+      const r = await grantVip(x, auth.user, u, body.days === 'forever' ? 'forever' : Number(body.days) || 0, { notify: body.notify !== false && u.telegramId !== auth.user.id });
+      return { ok: true, ...r, name: displayName(u), id: u.telegramId };
     }
+    case 'vip/list': return vipMembers(c);
 
     // ---------- transfers between members
     case 'transfers/list': {

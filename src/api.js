@@ -6,7 +6,7 @@ import { handleStore } from './store.js';
 import { createStarsInvoice } from './stars.js';
 import { handleFund, openCampaigns } from './fund.js';
 import { bonusState, checkBonus, earnedPoints, leaderboard, levelOf } from './rank.js';
-import { createVipInvoice, discountOf, redeemCoupon, vipView } from './money.js';
+import { createVipInvoice, discountOf, redeemCoupon, vipStats, vipView } from './money.js';
 import { markSeen, allUpdates, newsState } from './updates.js';
 import { claimGift, giftOf, spinWheel, transferHistory, transferPoints, transferPreview, transferState, wheelState } from './extras.js';
 import { myTickets, openTicket } from './tickets.js';
@@ -263,7 +263,7 @@ export async function handleApi(x, path, body, auth) {
     // ---------- money: VIP, codes
     case 'vip': {
       const { user, s } = await requireUser(x, auth);
-      return { vip: vipView(s, user) };
+      return { vip: { ...vipView(s, user), stats: await vipStats(c, user), name: displayName(user), photo: user.photoUrl || null } };
     }
     case 'vip/invoice': {
       const { user, s } = await requireUser(x, auth);
