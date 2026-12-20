@@ -1,10 +1,11 @@
 // The whole bot in the chat: inline buttons + typing. Every action calls the same handlers as the
 // Mini App (handleApi), so rules, prices and checks are identical in both.
 import { ApiError, handleApi } from './api.js';
+import { ObjectId } from 'mongodb';
 import { escapeHtml, tg } from './tg.js';
-import { dayStart, periodStats, range, statsText } from './notify.js';
+import { periodStats, range, statsText } from './notify.js';
 import { closeTicket, openTicket, rateTicket, replyTicket, ticketsAdmin } from './tickets.js';
-import { SEGMENTS, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
+import { SEGMENTS, createBroadcast, parseButtons, prepButtons, segmentQuery, sendOne } from './broadcast.js';
 import { runBackup } from './extras.js';
 import { exportUsers } from './insights.js';
 import { handleAdmin } from './admin.js';
@@ -503,22 +504,18 @@ async function staffTickets(ctx) {
   await ctx.show(`🛟 <b>تذاكر الدعم</b> · ${r.open} مفتوحة${r.rating ? ` · ⭐ ${r.rating.avg} (${r.rating.n} تقييم)` : ''}\n\n${lines}`, rows);
 }
 
-// ---------- broadcast composer (admins): any message, buttons, who gets it, when
-const BC_TIMES = [['now', '🚀 هسه'], ['1h', '⏰ بعد ساعة'], ['21', '🌙 الليلة 9'], ['10', '☀️ باچر 10 الصبح']];
-function bcTime(k) {
-  const now = Date.now();
-  if (k === '1h') return now + 3600_000;
-  if (k === '21') { const t = dayStart().getTime() + 21 * 3600_000; return t > now + 120_000 ? t : t + 24 * 3600_000; }
-  if (k === '10') return dayStart().getTime() + 34 * 3600_000;
-  return null;
-}
+// ---------- broadcast composer (admins): any message → copied by the bot or forwarded from you, buttons, who gets it
 async function bcStart(ctx, me) {
   if (!me.isAdmin) return home(ctx, me);
   await setState(ctx.c, ctx.from.id, 'bc_msg');
-  await ctx.show('📣 <b>إذاعة جديدة</b>\n\nدز الرسالة اللي تريد توصل للأعضاء: نص، صورة، فيديو، بصمة، أي شي.\nتوصل مثل ما هي بالضبط (حتى التنسيق والإيموجي المميز).', [back('home', '❌ إلغاء')]);
+  await ctx.show('📣 <b>إذاعة جديدة</b>\n\nدز الرسالة اللي تريد توصل للأعضاء: نص، صورة، فيديو، بصمة، أي شي.\nأو حوّل للبوت منشور من قناة.\n\nبعدها تختار: البوت ينسخها ويدزها باسمه، لو يحولها مثل ما هي من حسابك.', [back('home', '❌ إلغاء')]);
+}
+async function bcMode(ctx) {
+  await ctx.show('📨 <b>شلون توصل الرسالة؟</b>\n\n📋 <b>نسخ:</b> البوت يدزها باسمه، بدون «Forwarded from»، وتكدر تضيف أزرار تحتها.\n\n↪️ <b>تحويل:</b> توصل محوّلة من حسابك (أو من القناة اللي حولتها منها) ويطلع فوكها «Forwarded from». تيليجرام ما يسمح بأزرار ويا التحويل.',
+    [[btn('📋 نسخ باسم البوت', 'bcm:copy')], [btn('↪️ تحويل من حسابي', 'bcm:fwd')], back('home', '❌ إلغاء')]);
 }
 async function bcButtons(ctx) {
-  await ctx.show('🔘 <b>تريد أزرار روابط تحت الرسالة؟</b>\n\nاكتب كل زر بسطر بالشكل:\n<code>اشترك بالقناة - https://t.me/channel</code>\nوزرين بنفس السطر افصلهم بـ |\n\nزر «🚀 فتح البوت» ينضاف تلقائياً.', [[btn('⏭ بدون أزرار', 'bcb')], back('home', '❌ إلغاء')]);
+  await ctx.show('🔘 <b>تريد أزرار تحت الرسالة؟</b>\n\nاكتب كل زر بسطر: <b>اسم الزر - الرابط أو المحتوى</b>\n<code>اشترك بالقناة - https://t.me/channel</code>\n<code>شنو الجائزة؟ - 10 نقاط لأول 50 واحد</code>\n\n🔗 إذا رابط: الزر يفتحه.\n💬 إذا كلام: يطلع للعضو بنافذة من يدوس الزر.\nوزرين بنفس السطر افصلهم بـ |\n\nزر «🚀 فتح البوت» ينضاف تلقائياً.', [[btn('⏭ بدون أزرار', 'bcb')], back('home', '❌ إلغاء')]);
 }
 async function bcSegment(ctx) {
   const counts = await Promise.all(Object.keys(SEGMENTS).map((k) => ctx.c.users.countDocuments(segmentQuery(k))));
@@ -526,17 +523,12 @@ async function bcSegment(ctx) {
   rows.push(back('home', '❌ إلغاء'));
   await ctx.show('👥 <b>لمن توصل؟</b>', rows);
 }
-async function bcWhen(ctx) {
-  const rows = [BC_TIMES.slice(0, 2).map(([k, t]) => btn(t, `bct:${k}`)), BC_TIMES.slice(2).map(([k, t]) => btn(t, `bct:${k}`)), back('home', '❌ إلغاء')];
-  await ctx.show('🕐 <b>متى تنرسل؟</b>', rows);
-}
 async function bcPreview(ctx, d) {
-  const b = { copy: d.copy, buttons: d.buttons || [], openBtn: true };
+  const b = d.forward ? { forward: d.forward } : { copy: d.copy, buttons: await prepButtons(ctx.c, d.buttons), openBtn: true };
   await sendOne(ctx.env, b, ctx.chatId);
   ctx.messageId = null; // show the summary under the preview
-  const when = d.at ? new Date(d.at + 3 * 3600_000).toISOString().slice(0, 16).replace('T', ' ') + ' (بغداد)' : 'هسه';
   const n = await ctx.c.users.countDocuments(segmentQuery(d.segment));
-  await ctx.show(`☝️ هاي معاينة الرسالة.\n\n👥 توصل لـ: <b>${SEGMENTS[d.segment]}</b> (${fmt(n)})\n🕐 الوقت: <b>${when}</b>\n⚡ تنرسل 40 رسالة بالدقيقة تقريباً`, [[btn('✅ ابدأ الإذاعة', 'bcgo')], back('home', '❌ إلغاء')]);
+  await ctx.show(`☝️ هاي معاينة الرسالة، هيچ توصل للأعضاء.\n\n📨 الطريقة: <b>${d.forward ? '↪️ تحويل من حسابك' : '📋 نسخ باسم البوت'}</b>\n👥 توصل لـ: <b>${SEGMENTS[d.segment]}</b> (${fmt(n)})\n⚡ تنرسل 40 رسالة بالدقيقة تقريباً`, [[btn('✅ ابدأ الإذاعة', 'bcgo')], back('home', '❌ إلغاء')]);
 }
 
 // ---------- 👑 VIP for anyone (admins): /givevip @user 30 · /givevip me forever · /givevip 123 0
@@ -715,6 +707,13 @@ async function route(ctx, me, data) {
     }
     // admins
     case 'bc': return bcStart(ctx, me);
+    case 'bcm': { // copy or forward
+      const st = await getState(ctx.c, ctx.from.id);
+      if (!me.isAdmin || !st || !st.data.msg) return bcStart(ctx, me);
+      if (a === 'fwd') { await setState(ctx.c, ctx.from.id, 'bc_seg', { forward: st.data.msg }); return bcSegment(ctx); }
+      await setState(ctx.c, ctx.from.id, 'bc_btn', { copy: st.data.msg });
+      return bcButtons(ctx);
+    }
     case 'bcb': {
       const st = await getState(ctx.c, ctx.from.id);
       if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
@@ -723,23 +722,17 @@ async function route(ctx, me, data) {
     }
     case 'bcs': {
       const st = await getState(ctx.c, ctx.from.id);
-      if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
-      await setState(ctx.c, ctx.from.id, 'bc_when', { ...st.data, segment: SEGMENTS[a] ? a : 'all' });
-      return bcWhen(ctx);
-    }
-    case 'bct': {
-      const st = await getState(ctx.c, ctx.from.id);
-      if (!me.isAdmin || !st || !st.data.copy) return bcStart(ctx, me);
-      const d = { ...st.data, at: bcTime(a) };
+      if (!me.isAdmin || !st || !(st.data.copy || st.data.forward)) return bcStart(ctx, me);
+      const d = { ...st.data, segment: SEGMENTS[a] ? a : 'all' };
       await setState(ctx.c, ctx.from.id, 'bc_ok', d);
       return bcPreview(ctx, d);
     }
     case 'bcgo': {
       const st = await getState(ctx.c, ctx.from.id);
       if (!me.isAdmin || !st || st.step !== 'bc_ok') return bcStart(ctx, me);
-      const r = await createBroadcast(ctx, { copy: st.data.copy, buttons: st.data.buttons || [], segment: st.data.segment, scheduleAt: st.data.at }, ctx.from.id);
+      const r = await createBroadcast(ctx, { copy: st.data.copy || null, forward: st.data.forward || null, buttons: st.data.buttons || [], segment: st.data.segment }, ctx.from.id);
       await clearState(ctx.c, ctx.from.id);
-      return ctx.show(r.scheduled ? `⏰ <b>انجدولت الإذاعة</b> لـ ${fmt(r.total)} عضو. توصلك رسالة لما تبدي.` : `🚀 <b>بدت الإذاعة</b> لـ ${fmt(r.total)} عضو. توصلك رسالة لما تخلص.`, [back()]);
+      return ctx.show(`🚀 <b>بدت الإذاعة</b> لـ ${fmt(r.total)} عضو. توصلك رسالة لما تخلص.`, [back()]);
     }
     case 'export': {
       if (!me.isAdmin) return home(ctx, me);
@@ -829,8 +822,8 @@ async function anyMessage(ctx, me, msg) {
     return true;
   }
   if (st.step === 'bc_msg' && me.isAdmin) {
-    await setState(ctx.c, ctx.from.id, 'bc_btn', { copy: { chat: msg.chat.id, id: msg.message_id } });
-    await bcButtons(ctx);
+    await setState(ctx.c, ctx.from.id, 'bc_mode', { msg: { chat: msg.chat.id, id: msg.message_id } });
+    await bcMode(ctx);
     return true;
   }
   return false;
@@ -842,6 +835,11 @@ export async function handleChat(x, update, appUrl) {
     const q = update.callback_query;
     if (!q.message || q.message.chat.type !== 'private') return tg(x.env, 'answerCallbackQuery', { callback_query_id: q.id });
     const ctx = makeCtx(x, q.from, q.message.chat.id, q.message.message_id, q.id, appUrl);
+    if (String(q.data || '').startsWith('bp:')) { // a broadcast button that shows text
+      let pop = null;
+      try { pop = await x.c.bcpops.findOne({ _id: new ObjectId(q.data.slice(3)) }); } catch (_) { /* bad id */ }
+      return tg(x.env, 'answerCallbackQuery', { callback_query_id: q.id, text: pop ? pop.text : '…', show_alert: true });
+    }
     try {
       if (q.data && q.data.startsWith('cp:')) {
         const r = await ctx.api('captcha', { answer: Number(q.data.slice(3)) });

@@ -1482,14 +1482,15 @@
 
       <details class="card"><summary>📣 الإذاعة</summary><div class="inner">
         <p class="muted">${bc.last ? `آخر إذاعة: ${{ running: '⏳ شغالة', done: '✅ خلصت', stopped: '⛔ موقوفة' }[bc.last.status] || bc.last.status} · وصلت ${bc.last.sent} · فشلت ${bc.last.failed}` : 'ماكو إذاعات بعد.'} · الجمهور: ${bc.audience}</p>
-        <p class="muted" style="margin:0;font-size:12.5px">💡 تريد ترسل فيديو أو بصمة أو ملف؟ دز /broadcast بالبوت وارسله هناك، يوصل مثل ما هو.</p>
+        <p class="muted" style="margin:0;font-size:12.5px">💡 تريد ترسل فيديو أو بصمة، أو <b>تحوّل</b> رسالة من حسابك أو من قناة؟ دز /broadcast بالبوت وارسلها هناك.</p>
         <form id="fBc" class="inner" style="padding:0"><label class="field">الرسالة (يدعم &lt;b&gt; و &lt;a href&gt;)<textarea name="text"></textarea></label>
-          <label class="field">🖼 صورة (رابط https، اختياري)<input name="photo" dir="ltr" placeholder="https://…/image.jpg"></label>
-          <label class="field">🔘 أزرار (كل زر بسطر: النص - الرابط، وزرين بسطر افصلهم بـ |)<textarea name="buttons" dir="auto" style="min-height:56px" placeholder="قناتنا - https://t.me/channel"></textarea></label>
-          <div class="two">
-            <label class="field">👥 لمن؟<select name="segment">${(bc.segments || []).map((g) => `<option value="${g.key}">${esc(g.title)}</option>`).join('')}</select></label>
-            <label class="field">🕐 متى؟ (فارغ = هسه)<input name="when" type="datetime-local"></label>
-          </div>
+          <div class="field">🖼 صورة (اختياري)
+            <label class="bc-pic" id="bcPic"><input type="file" accept="image/*" hidden id="bcFile"><span class="bc-pic-empty">📷 اختار صورة من جهازك</span></label></div>
+          <div class="field">🔘 الأزرار
+            <div id="bcBtns" class="bc-btns"></div>
+            <button type="button" class="btn btn-secondary btn-sm" id="bcAdd">➕ زر جديد</button>
+            <small class="muted">🔗 إذا كتبت رابط (أو @يوزر) الزر يفتحه · 💬 إذا كتبت كلام يطلع للعضو من يدوس الزر</small></div>
+          <label class="field">👥 لمن؟<select name="segment">${(bc.segments || []).map((g) => `<option value="${g.key}">${esc(g.title)}</option>`).join('')}</select></label>
           <label class="row"><span>زر «🚀 فتح البوت» تحت الرسالة</span><input type="checkbox" name="openBtn" checked></label>
           <p class="muted" id="bcCount" style="margin:0"></p>
           <div class="two"><button class="btn btn-secondary" name="test" value="1">🧪 تجربة لي</button><button class="btn btn-primary">📣 إرسال</button></div></form>
@@ -1571,6 +1572,7 @@
       </div></details>` : ''}
     `);
 
+    let bcRows = [], bcPic = {};
     const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { notify('error'); toast(e.message, true); } finally { if (btn) btn.disabled = false; } };
     const form = (id) => document.getElementById(id);
     const vals = (f) => Object.fromEntries(new FormData(f).entries());
@@ -1930,13 +1932,53 @@
       e.preventDefault();
       const test = e.submitter && e.submitter.name === 'test';
       const f = e.target;
-      const body = { text: f.text.value, photo: f.photo.value, buttons: f.buttons.value, segment: f.segment.value, openBtn: f.openBtn.checked, scheduleAt: f.when.value ? new Date(f.when.value).getTime() : null, test };
-      busy(e.submitter, async () => {
+      if (bcPic.busy) return toast('⏳ الصورة بعدها تنرفع…');
+      const body = { text: f.text.value, photo: bcPic.id, buttons: bcRows.map((b) => ({ text: b.text, value: b.value, same: b.same })), segment: f.segment.value, openBtn: f.openBtn.checked, test };
+      const go = () => busy(e.submitter, async () => {
         const r = await api('admin/broadcast/create', body);
-        toast(test ? '🧪 وصلتك تجربة' : r.scheduled ? `⏰ انجدولت لـ ${fmt(r.total)} عضو` : `📣 بدت الإذاعة لـ ${fmt(r.total)} عضو`);
-        if (!test) pageAdmin();
+        notify('success'); toast(test ? '🧪 وصلتك تجربة بالبوت' : `📣 بدت الإذاعة لـ ${fmt(r.total)} عضو`);
+        if (!test) { bcRows = []; bcPic = {}; pageAdmin(); }
+      });
+      if (test || !(TG && TG.showConfirm)) go(); else TG.showConfirm(`📣 ترسل الإذاعة هسه؟ ${form('bcCount').textContent}`, (ok) => ok && go());
+    };
+    // 🔘 buttons: a name box + a link-or-content box each; "next to the one before" puts two on a line
+    const drawBcBtns = () => {
+      const box = form('bcBtns');
+      box.innerHTML = bcRows.map((b, k) => `<div class="bc-btn" data-k="${k}">
+        <div class="bc-btn-h"><b>زر ${k + 1}</b>${k ? `<label class="bc-same"><input type="checkbox" data-same ${b.same ? 'checked' : ''}> جنب اللي قبله</label>` : ''}<button type="button" class="bc-x" data-x aria-label="حذف">✕</button></div>
+        <input class="bc-in" data-f="text" maxlength="40" placeholder="✏️ اسم الزر (مثلاً: قناتنا)" value="${esc(b.text)}">
+        <input class="bc-in" data-f="value" dir="auto" placeholder="🔗 الرابط أو 💬 المحتوى" value="${esc(b.value)}">
+        <span class="bc-kind">${!b.value.trim() ? '' : /^(https?:\/\/|tg:\/\/|@\w|t\.me\/)/i.test(b.value.trim()) ? '🔗 يفتح الرابط' : '💬 يطلع الكلام بنافذة'}</span></div>`).join('') || '<p class="muted" style="margin:0">ماكو أزرار. زر «🚀 فتح البوت» ينضاف إذا مفعّل تحت.</p>';
+      box.querySelectorAll('.bc-btn').forEach((el) => {
+        const b = bcRows[el.dataset.k];
+        el.querySelectorAll('[data-f]').forEach((inp) => (inp.oninput = () => { b[inp.dataset.f] = inp.value; if (inp.dataset.f === 'value') el.querySelector('.bc-kind').textContent = !inp.value.trim() ? '' : /^(https?:\/\/|tg:\/\/|@\w|t\.me\/)/i.test(inp.value.trim()) ? '🔗 يفتح الرابط' : '💬 يطلع الكلام بنافذة'; }));
+        const sm = el.querySelector('[data-same]'); if (sm) sm.onchange = () => { b.same = sm.checked; };
+        el.querySelector('[data-x]').onclick = () => { haptic(); bcRows.splice(el.dataset.k, 1); drawBcBtns(); };
       });
     };
+    form('bcAdd').onclick = () => { haptic(); if (bcRows.length >= 10) return toast('أقصى شي 10 أزرار', true); bcRows.push({ text: '', value: '', same: false }); drawBcBtns(); form('bcBtns').lastElementChild.querySelector('input').focus(); };
+    drawBcBtns();
+    // 🖼 picture from the phone: shrunk, sent to Telegram once, then its id is reused for everyone
+    const drawBcPic = () => {
+      const el = form('bcPic');
+      el.classList.toggle('has', !!bcPic.url);
+      el.querySelectorAll('img,.bc-pic-rm,.bc-pic-st').forEach((n) => n.remove());
+      el.querySelector('.bc-pic-empty').hidden = !!bcPic.url;
+      if (bcPic.url) el.insertAdjacentHTML('beforeend', `<img src="${bcPic.url}" alt=""><span class="bc-pic-st">${bcPic.busy ? '⏳ ترفع…' : bcPic.id ? '✅ جاهزة · دوس حتى تغيرها' : ''}</span><button type="button" class="bc-pic-rm" aria-label="شيل الصورة">✕</button>`);
+      const rm = el.querySelector('.bc-pic-rm'); if (rm) rm.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); bcPic = {}; drawBcPic(); };
+    };
+    form('bcFile').onchange = async (ev) => {
+      const file = ev.target.files[0]; ev.target.value = '';
+      if (!file) return;
+      try {
+        const data = await shrink(file);
+        bcPic = { url: data, busy: true }; drawBcPic();
+        const r = await api('admin/broadcast/photo', { data });
+        bcPic = { url: data, id: r.photo }; notify('success');
+      } catch (err) { bcPic = {}; toast(err.message, true); }
+      drawBcPic();
+    };
+    drawBcPic();
     const bcCount = () => busy(null, async () => { const r = await api('admin/broadcast/count', { segment: form('fBc').segment.value }); form('bcCount').textContent = `👥 توصل لـ ${fmt(r.count)} عضو`; });
     form('fBc').segment.onchange = bcCount; bcCount();
     $page.querySelectorAll('[data-bstop]').forEach((b) => (b.onclick = () => busy(b, async () => { await api('admin/broadcast/stop', { id: b.dataset.bstop }); pageAdmin(); })));

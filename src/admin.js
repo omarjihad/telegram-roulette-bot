@@ -13,7 +13,7 @@ import { couponView, createCoupon, grantVip, profitStats, vipMembers } from './m
 import { audit, auditList, runBackup, testProof } from './extras.js';
 import { ticketsAdmin } from './tickets.js';
 import { updatesAdmin } from './updates.js';
-import { SEGMENTS, broadcastView, createBroadcast, parseButtons, segmentQuery, sendOne } from './broadcast.js';
+import { SEGMENTS, broadcastView, createBroadcast, parseButtons, prepButtons, segmentQuery, sendOne } from './broadcast.js';
 import { campaignStats } from './fund.js';
 import { exportUsers, statsSeries } from './insights.js';
 
@@ -48,7 +48,7 @@ export async function handleAdmin(x, path, body, auth) {
   const role = await isAdmin(env, c, auth.user.id);
   if (!role) throw new ApiError('للمشرفين فقط', 403, 'FORBIDDEN');
   const out = await adminCall(x, path, body, auth, role);
-  if (!READ_ONLY.has(path) && path !== 'updates/upload' && !(path === 'broadcast/create' && body.test)) {
+  if (!READ_ONLY.has(path) && path !== 'updates/upload' && path !== 'broadcast/photo' && !(path === 'broadcast/create' && body.test)) {
     await audit(c, { telegramId: auth.user.id, username: auth.user.username, firstName: auth.user.first_name }, path, body);
   }
   return out;
@@ -356,14 +356,32 @@ async function adminCall(x, path, body, auth, role) {
       const text = String(body.text || '').trim();
       const photo = String(body.photo || '').trim() || null;
       if (!text && !photo) throw new ApiError('اكتب الرسالة', 422);
-      if (photo && !/^https:\/\//i.test(photo)) throw new ApiError('رابط الصورة لازم يبدأ بـ https://', 422);
-      const b = { text, photo, buttons: parseButtons(body.buttons), openBtn: body.openBtn !== false, segment: body.segment, scheduleAt: body.scheduleAt ? Number(body.scheduleAt) : null };
+      if (photo && !/^https:\/\//i.test(photo) && !/^[\w-]{20,}$/.test(photo)) throw new ApiError('ارفع الصورة مرة ثانية', 422);
+      if (text.length > (photo ? 1024 : 4096)) throw new ApiError(photo ? 'الكلام ويا الصورة أقصى شي 1024 حرف' : 'الرسالة طويلة (أقصى شي 4096 حرف)', 422);
+      const b = { text, photo, buttons: parseButtons(body.buttons), openBtn: body.openBtn !== false, segment: body.segment };
       if (body.test) {
-        const r = await sendOne(env, b, me);
+        const r = await sendOne(env, { ...b, buttons: await prepButtons(c, b.buttons) }, me);
         if (!r.ok) throw new ApiError('الرسالة بيها خطأ: ' + (r.description || ''), 422);
         return { ok: true, test: true };
       }
       return createBroadcast(x, b, me);
+    }
+    case 'broadcast/photo': { // a picture from the admin's phone → Telegram file_id, reused for every member
+      const m = String(body.data || '').match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) throw new ApiError('الصورة لازم تكون JPG أو PNG', 422);
+      const bytes = Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0));
+      if (bytes.length > 4.5 * 1024 * 1024) throw new ApiError('الصورة كبيرة، اختار وحدة أصغر', 422);
+      const form = new FormData();
+      form.append('chat_id', String(me));
+      form.append('caption', '🖼 صورة الإذاعة (تنحذف تلقائياً)');
+      form.append('disable_notification', 'true');
+      form.append('photo', new Blob([bytes], { type: 'image/' + m[1] }), 'broadcast.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
+      let r;
+      try { r = await (await fetch(`${env.TG_API_BASE || 'https://api.telegram.org'}/bot${env.BOT_TOKEN}/sendPhoto`, { method: 'POST', body: form })).json(); }
+      catch (e) { r = { ok: false, description: String(e) }; }
+      if (!r.ok || !r.result || !r.result.photo) throw new ApiError('ما كدرت أرفع الصورة: ' + (r.description || 'افتح البوت مرة ودز /start'), 422);
+      await tg(env, 'deleteMessage', { chat_id: me, message_id: r.result.message_id });
+      return { ok: true, photo: r.result.photo[r.result.photo.length - 1].file_id };
     }
     case 'broadcast/count': {
       const seg = SEGMENTS[body.segment] ? body.segment : 'all';
