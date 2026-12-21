@@ -8,7 +8,8 @@ import { dailyServiceSync, runOrders } from './store.js';
 import { runBroadcast } from './broadcast.js';
 import { runBackup, runOutreach, runProofs } from './extras.js';
 import { sendReports } from './notify.js';
-import { syncRefunds } from './stars.js';
+import { syncStars } from './stars.js';
+import { checkChats } from './guard.js';
 import { payWeeklyPrizes } from './rank.js';
 import { getSettings } from './db.js';
 import { serveImage } from './updates.js';
@@ -54,6 +55,8 @@ export async function handle(request, env, db) {
       const job = url.searchParams.get('job') || 'main';
       if (job === 'broadcast') await runBroadcast(x).catch((e) => console.error('broadcast', e));
       else if (job === 'outreach') await runOutreach(x).catch((e) => console.error('outreach', e));
+      else if (job === 'chats') await checkChats(x).catch((e) => console.error('chats', e));
+      else if (job === 'stars') { if (new Date().getUTCMinutes() % 5 === 0) await syncStars(x).catch((e) => console.error('stars', e)); }
       else if (job === 'proofs') {
         await runProofs(x).catch((e) => console.error('proofs', e));
         await runBackup(x).catch((e) => console.error('backup', e));
@@ -61,7 +64,6 @@ export async function handle(request, env, db) {
         await runOrders(x).catch((e) => console.error('orders', e));
         if (new Date().getUTCMinutes() === 7) await dailyServiceSync(x).catch((e) => console.error('sync', e));
         await sendReports(env, c).catch((e) => console.error('reports', e));
-        if (new Date().getUTCMinutes() % 10 === 0) await syncRefunds(x).catch((e) => console.error('refunds', e));
         await payWeeklyPrizes(env, c, await getSettings(c)).catch((e) => console.error('prizes', e));
       }
       return new Response('ok');

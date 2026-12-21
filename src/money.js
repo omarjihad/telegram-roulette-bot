@@ -25,9 +25,17 @@ export const starsPoints = (s, stars, bonus) => round3(stars * (Number(s.stars_r
 /** Pack bonus + the VIP extra bonus. */
 export const starsBonusFor = (s, stars, user) => Math.min(200, starsBonus(s, stars) + (isVip(user) ? Math.max(0, Number(s.vip_stars_bonus) || 0) : 0));
 
+/** "شحن بطرق أخرى": opens the owner's account with the member's id already typed. */
+export function payLink(s, user) {
+  const u = String(s.pay_user || '').trim().replace(/^@/, '');
+  if (!/^[A-Za-z0-9_]{4,32}$/.test(u)) return null;
+  return `https://t.me/${u}?text=${encodeURIComponent(`مرحبا، اريد اشحن نقاط ببوت MF${user ? `\nالآيدي مالتي: ${user.telegramId}` : ''}`)}`;
+}
+
 export function starsView(s, user = null) {
   const vip = isVip(user) ? Math.max(0, Number(s.vip_stars_bonus) || 0) : 0;
   return {
+    other: payLink(s, user),
     enabled: s.stars_enabled === '1', rate: Number(s.stars_rate) || 1, min: Number(s.stars_min) || 1, vipBonus: vip,
     vipOffer: !vip && s.vip_enabled === '1' ? Number(s.vip_stars_bonus) || 0 : 0,
     packs: starsPacks(s).map((p) => ({ ...p, bonus: Math.min(200, p.bonus + vip), packBonus: p.bonus, points: starsPoints(s, p.stars, Math.min(200, p.bonus + vip)) })),
@@ -81,19 +89,23 @@ export async function createVipInvoice({ env }, user, s) {
   return { link: r.result, price: v.price };
 }
 
-/** VIP paid (first month or a renewal): extend the membership. */
-export async function onVipPaid({ env, c }, msg, userId, s = {}) {
-  const pay = msg.successful_payment;
-  const gift = round3(Number(s.vip_gift) || 0);
+/** VIP paid (first month or a renewal): extends it and adds the gift, once per charge id. */
+export async function onVipPaid({ env, c }, pay, userId, gift, charge) {
   const user = await c.users.findOne({ telegramId: userId });
   const from = user && isVip(user) ? new Date(user.vipUntil).getTime() : Date.now();
   const until = pay.subscription_expiration_date ? pay.subscription_expiration_date * 1000 : from + 30 * DAY;
-  await c.users.updateOne({ telegramId: userId }, { $set: { vipUntil: new Date(Math.max(until, from)), vipSince: user && user.vipSince ? user.vipSince : new Date() } });
-  if (gift > 0) await addPoints(c, userId, gift, 'هدية اشتراك VIP 👑');
+  const r = await c.users.updateOne({ telegramId: userId, mfCharges: { $ne: charge } }, {
+    $set: { vipUntil: new Date(Math.max(until, from)), vipSince: user && user.vipSince ? user.vipSince : new Date(), mfPaid: true, updatedAt: new Date() },
+    $inc: { spinPoints: gift, mfEarned: gift },
+    $push: { mfCharges: { $each: [charge], $slice: -50 } },
+  });
+  if (!r.modifiedCount) return false;
+  if (gift > 0) await c.ledger.insertOne({ telegramId: userId, amount: gift, reason: 'هدية اشتراك VIP 👑', createdAt: new Date() });
   const g = gift > 0 ? `\n🎁 وانضافت <b>${fmt(gift)}</b> نقطة هدية لرصيدك.` : '';
   await sendMessage(env, c, userId, pay.is_recurring && !pay.is_first_recurring
     ? `👑 تجدد اشتراك VIP مالتك لشهر ثاني. شكراً لدعمك 💛${g}`
     : `👑 <b>مبروك! صرت VIP</b>${g}\n\nخصم على الرشق والتمويل، ونقاط أكثر من المهام، وبونص على الشحن، والعجلة الذهبية، وتحويل بلا عمولة، ودعم بأولوية، وخدمات حصرية، وشارة 👑.\nيتجدد كل شهر، وتكدر تلغيه من إعدادات تيليجرام ← النجوم.`);
+  return true;
 }
 
 // ---------- the inviter earns a share of every top-up

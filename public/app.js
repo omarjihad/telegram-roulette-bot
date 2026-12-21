@@ -623,7 +623,7 @@
       go.disabled = true;
       try {
         const r = await api('store/order', { service: v.id, link: goodLink, quantity: Math.floor(Number(q.value)) });
-        notify('success'); close(); toast(`🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
+        notify('success'); close(); toast(r.review ? '⏳ طلبك قيد المراجعة، وإذا ما وصل ترجعلك نقاطك' : `🚀 انطلب! انخصمت ${fmt(r.cost)} نقطة`);
         refreshMe(); pageStore();
       } catch (e) { notify('error'); toast(e.message, true); go.disabled = false; }
     };
@@ -645,6 +645,7 @@
         : `<div class="chips">${quick.map((n) => `<button class="chip-btn" data-n="${n}">⭐ ${fmt(n)}</button>`).join('')}</div>`}
       <div class="card balance-bar"><span>راح توصلك</span><b id="sP"></b></div>
       <button class="btn btn-primary" id="sGo">⭐ ادفع</button>
+      ${st.other ? '<button class="btn btn-secondary" id="sOther">💳 شحن بطرق أخرى</button>' : ''}
     </div>`;
     document.body.appendChild(wrap);
     const close = () => wrap.remove();
@@ -662,6 +663,7 @@
     inp.oninput = upd;
     wrap.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { haptic(); inp.value = b.dataset.n; upd(); }));
     const vp = wrap.querySelector('[data-vip]'); if (vp) vp.onclick = () => { close(); vipSheet(); };
+    const ot = wrap.querySelector('#sOther'); if (ot) ot.onclick = () => { haptic(); openLink(st.other); };
     upd();
     go.onclick = async () => {
       const n = Math.floor(Number(inp.value));
@@ -1416,7 +1418,7 @@
       <details class="card"><summary>📢 الاشتراك الإجباري (${forced.chats.length})</summary><div class="inner">
         <form id="fForced" class="two"><label class="field">القناة<input name="chat" placeholder="@channel"></label><label class="field">رابط (للخاصة)<input name="url"></label>
           <button class="btn btn-primary" style="grid-column:1/-1">➕ إضافة</button></form>
-        ${forced.chats.map((c) => `<div class="row"><span><bdi>${esc(c.title || c.chat_id)}</bdi><small>${esc(c.chat_id)}</small></span><button class="btn btn-danger btn-sm" data-fdel="${esc(c.chat_id)}">🗑</button></div>`).join('') || '<p class="muted">ماكو قنوات إجبارية.</p>'}
+        ${forced.chats.map((c) => `<div class="row"><span><bdi>${esc(c.title || c.chat_id)}</bdi><small>${esc(c.chat_id)}${c.active === false ? ' · ⛔ موقوفة (البوت انشال منها)' : ''}</small></span><button class="btn btn-danger btn-sm" data-fdel="${esc(c.chat_id)}">🗑</button></div>`).join('') || '<p class="muted">ماكو قنوات إجبارية.</p>'}
       </div></details>
 
       <details class="card" id="dVip"><summary>👑 أعضاء VIP (هدية بلا دفع)</summary><div class="inner" id="vipBox"><p class="muted">افتحها حتى تنحمل…</p></div></details>
@@ -1449,6 +1451,7 @@
           </div>
           <label class="field">🛟 تذاكر الدعم داخل البوت<select name="tickets_enabled"><option value="1">شغالة</option><option value="0" ${s.tickets_enabled === '0' ? 'selected' : ''}>مطفية (زر الدعم يفتح اليوزر)</option></select></label>
           <label class="field">💬 يوزر الدعم (بدون @، فارغ = يختفي الزر)<input name="support_user" value="${esc(s.support_user || '')}" dir="ltr" placeholder="O1916"></label>
+          <label class="field">💳 يوزر «شحن بطرق أخرى» (بدون @، فارغ = يختفي الزر)<input name="pay_user" value="${esc(s.pay_user || '')}" dir="ltr" placeholder="O1916"></label>
           <label class="field">🎨 ألوان التطبيق<select name="theme">${[['gold', 'ذهبي'], ['violet', 'بنفسجي'], ['ocean', 'أزرق'], ['emerald', 'زمردي']].map(([k, l]) => `<option value="${k}" ${s.theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <label class="field">وضع الصيانة<select name="maintenance"><option value="0">مطفي</option><option value="1" ${s.maintenance === '1' ? 'selected' : ''}>شغال</option></select></label>
           <button class="btn btn-primary">💾 حفظ</button>
@@ -1659,10 +1662,10 @@
       const box = form('starsBox');
       const r = await api('admin/stars/list');
       box.innerHTML = `<div class="card balance-bar"><span>مجموع النجوم (بدون المرجّعة)</span><b>⭐ ${fmt(r.total)}</b></div>
-        <button class="btn btn-secondary" id="starsSync">🔄 فحص الاسترجاعات (ياخذ نقاط أي نجوم مرجّعة)</button>` +
+        <button class="btn btn-secondary" id="starsSync">🔄 فحص المدفوعات (الضايعة والمرجّعة)</button>` +
         (r.payments.map((p) => `<div class="row"><span><bdi>${esc(p.user)}</bdi> · ⭐ ${fmt(p.stars)}<small>${p.userId} · ${ago(p.at)}</small></span>${p.refunded ? '<span class="badge revoked">مرجّعة</span>' : `<button class="btn btn-danger btn-sm" data-sref="${esc(p.chargeId)}">↩️ إرجاع</button>`}</div>`).join('') || '<p class="muted">ماكو مدفوعات بعد.</p>');
       const sy = form('starsSync');
-      sy.onclick = () => busy(sy, async () => { const x = await api('admin/stars/sync'); toast(x.fixed ? `↩️ انسحبت نقاط ${x.fixed} دفعة مرجّعة` : '✅ ماكو استرجاعات ناقصة'); drawStars(); });
+      sy.onclick = () => busy(sy, async () => { const x = await api('admin/stars/sync'); toast([x.credited ? `✅ انضافت ${x.credited} دفعة ضايعة` : '', x.fixed ? `↩️ انسحبت نقاط ${x.fixed} دفعة مرجّعة` : ''].filter(Boolean).join(' · ') || '✅ كل المدفوعات مضبوطة'); drawStars(); });
       box.querySelectorAll('[data-sref]').forEach((b) => (b.onclick = () => {
         const run = () => busy(b, async () => { await api('admin/stars/refund', { chargeId: b.dataset.sref }); toast('↩️ رجعت النجوم وانسحبت النقاط'); drawStars(); });
         if (TG && TG.showConfirm) TG.showConfirm('ترجع النجوم لصاحبها وتنسحب نقاطها؟', (ok) => ok && run()); else run();

@@ -9,6 +9,8 @@ import { LINK_HELP, LINK_KINDS, checkLinkExists, linkKind, normalizeLink } from 
 
 export const CATEGORIES = ['أعضاء', 'مشاهدات', 'تفاعلات', 'تحويلات', 'تعليقات', 'تعزيزات', 'تصويت', 'ستوري', 'بوتات', 'أخرى'];
 const ACTIVE = ['pending', 'processing'];
+// Orders made after this day record which panel they were sent to.
+const TRACKED_FROM = new Date('2026-12-23T00:00:00Z');
 
 // ---------- SMM panels (API v2). Up to 3: SMM_API_KEY (+SMM_API_URL), SMM2_API_URL + SMM2_API_KEY, SMM3_…
 // Orders go to the main panel (setting panel_main) and move to the next one when it runs out of money.
@@ -35,6 +37,7 @@ const panelName = (env, n) => (panelConf(env, n) || {}).name || `لوحة ${n}`;
 // A panel that said "not enough funds" is skipped for a few minutes so orders don't wait on it.
 const dry = new Map(); // panel n → until (ms)
 const DRY_MS = 5 * 60_000;
+const alive = new Map(); // panel n → last time it answered (ms)
 const warned = new Map(); // panel n → last owner warning (ms)
 const NO_FUNDS = /fund|balance|money|insufficient|not enough|رصيد/i;
 const BAD_SERVICE = /service|disabled|not active|inactive|unavailable/i;
@@ -48,13 +51,18 @@ export async function panel(env, action, params = {}, n = 1) {
       : 'البوت ما يشوف SMM_API_KEY: ضيفه بالـ Worker من Settings ← Variables and Secrets (مو Build variables) كـ Secret، واضغط Deploy', 503, 'NO_PANEL');
   }
   const body = new URLSearchParams({ key: conf.key, action, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
-  let data;
+  let data, status = 0;
   try {
-    const r = await fetch(conf.url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    const r = await fetch(conf.url, { signal: AbortSignal.timeout(25_000), method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    status = r.status;
     data = await r.json();
   } catch {
-    throw new ApiError(`لوحة الرشق (${conf.name}) ما ترد حالياً`, 502, 'PANEL_DOWN');
+    const e = new ApiError(`لوحة الرشق (${conf.name}) ما ترد حالياً`, 502, 'PANEL_DOWN');
+    // Refused before the panel worked on it (blocked, too many requests, site unreachable)?
+    e.notReceived = (status >= 400 && status < 500 && status !== 408) || [521, 523, 525, 526].includes(status);
+    throw e;
   }
+  alive.set(conf.n, Date.now());
   return data;
 }
 
@@ -186,7 +194,12 @@ export async function handleStore(x, path, body, user, s) {
       const { insertedId } = await c.orders.insertOne(order);
       await c.ledger.insertOne({ telegramId: user.telegramId, amount: -cost, reason: `رشق: ${service.name} × ${quantity}`, createdAt: t });
 
-      const placed = await placeOrder(env, c, service, link, quantity, s);
+      const placed = await placeOrder(env, c, service, link, quantity, s, (n) => c.orders.updateOne({ _id: insertedId }, { $set: { sentTo: n, updatedAt: new Date() } }));
+      if (placed.unsure) {
+        // The panel may have taken it: no second panel and no refund until an admin looks.
+        await askStaff(env, c, { ...order, _id: insertedId, sentTo: placed.panel }, 'اللوحة ما ردّت بعد ما اندز الطلب، فما أدري وصلها لو لا.');
+        return { ok: true, cost, full, discount: disc.total, order: String(insertedId), review: true };
+      }
       if (!placed.order) {
         // No panel took it: give everything back.
         await c.orders.updateOne({ _id: insertedId }, { $set: { status: 'failed', error: String(placed.error || 'unknown').slice(0, 200), refunded: cost, updatedAt: new Date() } });
@@ -237,8 +250,9 @@ function routesOf(service) {
 /**
  * Sends the order to the main panel; if that panel is out of money, down, or no longer has the
  * service, tries the next one. Returns { order, panel, providerServiceId } or { error, busy }.
+ * If the reply to a sent order is lost it returns { unsure, panel }: trying another panel could buy it twice.
  */
-async function placeOrder(env, c, service, link, quantity, s) {
+async function placeOrder(env, c, service, link, quantity, s, onSend = async () => {}) {
   const order = panelOrder(env, s);
   const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 99 : i; };
   const usable = routesOf(service)
@@ -251,12 +265,21 @@ async function placeOrder(env, c, service, link, quantity, s) {
   for (let i = 0; i < tries.length; i++) {
     const r = tries[i];
     let res;
+    if (Date.now() - (alive.get(r.panel) || 0) > 10_000) {
+      // Quiet for a while: make sure it answers before sending, so a panel that is down is skipped safely.
+      try { await panel(env, 'balance', {}, r.panel); } catch (e) { error = e.message; busy = true; continue; }
+    }
+    await onSend(r.panel);
     try {
       res = await panel(env, 'add', { service: r.providerServiceId, link, quantity }, r.panel);
     } catch (e) {
+      alive.delete(r.panel);
+      if (!e.notReceived) return { unsure: true, panel: r.panel };
       error = e.message; busy = true;
-      continue; // panel down → next one
+      continue; // it never got there → next one
     }
+    // An answer without an order number or an error says nothing about the order.
+    if (!res || (!res.order && !res.error)) return { unsure: true, panel: r.panel };
     if (res && res.order) {
       dry.delete(r.panel);
       const rate = r.providerRate ?? service.providerRate ?? null;
@@ -500,8 +523,58 @@ export async function handleStoreAdmin(x, path, body) {
   }
 }
 
+// ---------- orders that got stuck
+/** Asks the admins what happened to an order, once. The buttons are handled in chat.js (oz:…). */
+async function askStaff(env, c, o, why) {
+  const r = await c.orders.updateOne({ _id: o._id, asked: { $ne: true } }, { $set: { asked: true, updatedAt: new Date() } });
+  if (!r.modifiedCount) return;
+  const n = o.sentTo || o.panel || 1;
+  const rows = [[{ text: '↩️ ما وصل/ما اشتغل: رجّع النقاط', callback_data: `oz:r:${o._id}`, style: 'danger' }]];
+  rows.push([{ text: o.providerOrderId ? '✅ اكتمل' : '✅ وصل: اكتب رقمه', callback_data: `oz:${o.providerOrderId ? 'd' : 'n'}:${o._id}`, style: 'success' }]);
+  await sendStaff(env, c, `🧐 <b>طلب يحتاج تشوفه</b>\n\n${why}\n\n👤 <code>${o.telegramId}</code>\n📦 ${escapeHtml(o.serviceName)} × <b>${o.quantity}</b>\n🔗 ${escapeHtml(o.link)}\n💰 ${o.cost} نقطة\n🏪 ${escapeHtml(panelName(env, n))}${o.providerOrderId ? ` · رقمه <code>${escapeHtml(o.providerOrderId)}</code>` : ''}\n\nافتح طلباتك باللوحة ودوّر على الرابط، وبعدها اختار:`, { reply_markup: { inline_keyboard: rows } });
+}
+
+async function rescueOrders(env, c) {
+  const now = Date.now();
+  // Points taken but the worker stopped before finishing.
+  const pending = await c.orders.find({ status: 'pending', asked: { $ne: true }, updatedAt: { $lt: new Date(now - 5 * 60_000) } }).sort({ updatedAt: 1 }).limit(3).toArray();
+  for (const o of pending) {
+    // Orders from before sentTo existed can't tell if they were sent: an admin decides.
+    if (o.sentTo || o.createdAt < TRACKED_FROM) { await askStaff(env, c, o, 'الطلب وقف بالنص، وما أدري وصل اللوحة لو لا.'); continue; }
+    const r = await c.orders.updateOne({ _id: o._id, status: 'pending', sentTo: null }, { $set: { status: 'failed', error: 'stopped before sending', refunded: o.cost, updatedAt: new Date() } });
+    if (!r.modifiedCount) continue;
+    await addPoints(c, o.telegramId, o.cost, `استرجاع: ${o.serviceName} (ما اندز الطلب)`);
+    await sendMessage(env, c, o.telegramId, `↩️ طلبك <b>${escapeHtml(o.serviceName)}</b> ما اندز بسبب خلل، ورجعتلك <b>${o.cost}</b> نقطة. تكدر تطلب مرة ثانية.`);
+  }
+  const lost = await c.orders.find({
+    status: 'processing', asked: { $ne: true },
+    $or: [{ unknownSince: { $lt: new Date(now - 24 * 3600_000), $ne: null } }, { createdAt: { $lt: new Date(now - 7 * 24 * 3600_000) } }],
+  }).sort({ createdAt: 1 }).limit(3).toArray();
+  for (const o of lost) await askStaff(env, c, o, o.unknownSince ? 'اللوحة صارلها يوم ما تعرف رقم هذا الطلب.' : 'هذا الطلب صارله أكثر من 7 أيام وما اكتمل.');
+}
+
+/** An admin's answer: 'n' the panel took it (with its order number), 'd' it was delivered. */
+export async function settleOrder({ env, c }, id, how, number) {
+  const o = await c.orders.findOne({ _id: oid(id) });
+  if (!o) throw new ApiError('الطلب غير موجود', 404);
+  const t = new Date();
+  let r;
+  if (how === 'n') {
+    if (!/^\d{1,20}$/.test(String(number || ''))) throw new ApiError('رقم الطلب لازم أرقام بس', 422);
+    // If it ran on a fallback panel, that is the one to follow.
+    const n = o.sentTo || o.panel || 1;
+    r = await c.orders.updateOne({ _id: o._id, status: 'pending' }, { $set: { status: 'processing', providerOrderId: String(number), panel: n, updatedAt: new Date(0) } });
+  } else {
+    r = await c.orders.updateOne({ _id: o._id, status: 'processing' }, { $set: { status: 'completed', remains: 0, doneAt: t, proof: 'off', updatedAt: t } });
+  }
+  if (!r.modifiedCount) throw new ApiError('هذا الطلب انحسم من قبل', 409);
+  if (how !== 'n') await sendMessage(env, c, o.telegramId, `✅ اكتمل طلبك: <b>${escapeHtml(o.serviceName)}</b> × ${o.quantity}`);
+  return { ok: true };
+}
+
 // ---------- cron: follow orders, refund what wasn't delivered, tell the member
 export async function runOrders({ env, c }) {
+  await rescueOrders(env, c).catch((e) => console.error('rescue', e));
   for (const p of panels(env)) await runPanelOrders(env, c, p.n);
 }
 
@@ -517,13 +590,14 @@ async function runPanelOrders(env, c, n) {
   for (const o of open) {
     const st = res[o.providerOrderId];
     if (!st || st.error) {
-      await c.orders.updateOne({ _id: o._id }, { $set: { updatedAt: new Date() } });
+      // The panel doesn't know this order: remember since when (rescueOrders tells the admins after a day).
+      await c.orders.updateOne({ _id: o._id }, { $set: { updatedAt: new Date(), unknownSince: o.unknownSince || new Date() } });
       continue;
     }
     const status = panelStatus(st.status);
     const remains = Math.max(0, Math.min(o.quantity, Number(st.remains) || 0));
     if (status === 'processing') {
-      await c.orders.updateOne({ _id: o._id }, { $set: { remains, updatedAt: new Date() } });
+      await c.orders.updateOne({ _id: o._id }, { $set: { remains, updatedAt: new Date(), unknownSince: null } });
       continue;
     }
     // Finished: move it out of "processing" once, then refund and notify.

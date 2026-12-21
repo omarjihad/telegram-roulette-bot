@@ -4,6 +4,7 @@ import { onChatLeave, onNewUser, parseRefToken, revokeReferral } from './logic.j
 import { appUrl as fixAppUrl, tg } from './tg.js';
 import { onPaid, onPreCheckout, onRefunded } from './stars.js';
 import { onFundLeave } from './fund.js';
+import { onBotRemoved } from './guard.js';
 import { BOT_COMMANDS, handleChat } from './chat.js';
 import { onInlineQuery } from './share.js';
 
@@ -54,6 +55,13 @@ export async function handleUpdate(x, update, appUrl) {
     const blocked = m.new_chat_member.status === 'kicked';
     await c.users.updateOne({ telegramId: m.from.id }, { $set: { botBlocked: blocked } });
     if (blocked) await revokeReferral(env, c, m.from.id);
+    return;
+  }
+
+  // The bot itself was removed from a channel/group, or lost its admin rights there.
+  if (update.my_chat_member) {
+    const m = update.my_chat_member;
+    if (['left', 'kicked'].includes(m.new_chat_member.status) || (m.old_chat_member.status === 'administrator' && m.new_chat_member.status !== 'administrator')) await onBotRemoved(x, m.chat);
     return;
   }
 
