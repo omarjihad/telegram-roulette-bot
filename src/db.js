@@ -71,6 +71,9 @@ export async function ensureIndexes(c) {
     c.users.createIndex({ dailyLastClaimAt: 1 }),
     c.users.createIndex({ vipUntil: 1 }),
     c.joins.createIndex({ campaignId: 1, createdAt: 1 }),
+    c.users.createIndex({ telegramId: 1 }, { unique: true }),
+    c.users.createIndex({ generalReferralToken: 1 }),
+    c.referrals.createIndex({ inviteeTelegramId: 1 }, { unique: true }),
   ];
   // Existing indexes from the old bot are left alone; a clash here is harmless.
   await Promise.allSettled(tries);
@@ -93,6 +96,7 @@ export const DEFAULT_SETTINGS = {
   services_synced: '',        // last day the services were refreshed from the panels (cron)
   // Support account (username without @), shown as a direct contact next to the ticket system.
   support_user: 'O1916',
+  pay_user: 'O1916',          // "شحن بطرق أخرى" opens this account (empty = no button)
   tickets_enabled: '1',       // 💬 الدعم opens a ticket inside the bot; the admins answer from the bot
   // Messages to the owner and admins ('1' on, '0' off) and the daily/weekly/monthly report.
   notify_users: '1',
@@ -244,6 +248,12 @@ export function randomToken(len = 12) {
 
 export function oid(id) {
   try { return new ObjectId(String(id)); } catch { return null; }
+}
+
+/** The same text always gives the same id, so inserting it twice fails even without a unique index. */
+export async function fixedId(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return new ObjectId(Array.from(new Uint8Array(d).slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join(''));
 }
 
 /** Adds (or with a negative amount removes) points on users.spinPoints and logs it. */

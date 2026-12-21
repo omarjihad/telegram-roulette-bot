@@ -6,7 +6,8 @@ import { escapeHtml, tg } from './tg.js';
 import { periodStats, range, statsText } from './notify.js';
 import { closeTicket, openTicket, rateTicket, replyTicket, ticketsAdmin } from './tickets.js';
 import { SEGMENTS, createBroadcast, parseButtons, prepButtons, segmentQuery, sendOne } from './broadcast.js';
-import { runBackup } from './extras.js';
+import { audit, runBackup } from './extras.js';
+import { settleOrder } from './store.js';
 import { exportUsers } from './insights.js';
 import { handleAdmin } from './admin.js';
 
@@ -223,7 +224,7 @@ async function refs(ctx) {
 
 async function stars(ctx, me) {
   const r = await ctx.api('store');
-  if (!r.stars || !r.stars.enabled) return ctx.show('⭐ الشحن بالنجوم متوقف حالياً.', [back()]);
+  if (!r.stars || !r.stars.enabled) return ctx.show('⭐ الشحن بالنجوم متوقف حالياً.', [...(r.stars && r.stars.other ? [[url('💳 شحن بطرق أخرى', r.stars.other)]] : []), back()]);
   await setState(ctx.c, ctx.from.id, 'stars');
   const packs = (r.stars.packs || []).filter((p) => p.stars >= r.stars.min);
   const list = packs.length ? packs : [10, 50, 100, 250, 500, 1000].filter((n) => n >= r.stars.min).map((n) => ({ stars: n, bonus: 0 }));
@@ -231,6 +232,7 @@ async function stars(ctx, me) {
   const lines = packs.filter((p) => p.bonus).map((p) => `• ${fmt(p.stars)} ⭐ ← <b>${fmt(p.points)}</b> نقطة (+${p.bonus}%)`).join('\n');
   const rows = [];
   for (let i = 0; i < q.length; i += 2) rows.push(q.slice(i, i + 2));
+  if (r.stars.other) rows.push([url('💳 شحن بطرق أخرى', r.stars.other)]);
   if (me.vip && me.vip.enabled && !me.vip.active) rows.push([btn('👑 صير VIP', 'vip')]);
   rows.push(back());
   await ctx.show(`⭐ <b>شحن نقاط بالنجوم</b>\n\nكل نجمة = <b>${fmt(r.stars.rate)}</b> نقطة، وتنضاف فوراً.${r.stars.vipBonus ? `\n👑 انت VIP: <b>+${r.stars.vipBonus}%</b> بونص زيادة على كل شحن (محسوب).` : r.stars.vipOffer ? `\n👑 الـ VIP ياخذ <b>+${r.stars.vipOffer}%</b> بونص زيادة على كل شحن.` : ''}${lines ? `\n\n🎁 <b>بونص الباقات:</b>\n${lines}` : ''}\n\nرصيدك: ${fmt(me.user.points)} نقطة\n✍️ <b>اكتب عدد النجوم</b> (من ${fmt(r.stars.min)})، أو اختار:`, rows);
@@ -587,6 +589,7 @@ const ASK = {
     : `${d.sign > 0 ? '➕ <b>منح نقاط</b>' : '➖ <b>خصم نقاط</b>'}\n\nدز اليوزر أو الآيدي والعدد، وإذا تريد السبب بعدهم:\n<code>@user 10 هدية مسابقة</code>\n\nيوصله إشعار بالبوت.`,
   a_vip: () => '👑 <b>منح VIP</b>\n\nدز اليوزر أو الآيدي والمدة:\n<code>@user 30</code> (أيام)\n<code>@user forever</code> (دائم)\n<code>@user 0</code> (إنهاء)\n<code>me forever</code> (لنفسك)',
   a_cp: (d) => `🎟 <b>كود ${d.type === 'discount' ? 'خصم' : 'نقاط'} جديد</b>\n\nدز ${d.type === 'discount' ? 'نسبة الخصم %' : 'عدد النقاط'} وعدد الاستخدامات، وإذا تريد عدد الأيام والكود نفسه:\n<code>${d.type === 'discount' ? '20' : '5'} 50</code>\n<code>${d.type === 'discount' ? '20' : '5'} 50 7 EID2027</code>`,
+  a_ord: () => '🔢 <b>رقم الطلب</b>\n\nانسخ رقم الطلب من صفحة الطلبات باللوحة ودزه هنا:',
   a_find: () => '🔍 <b>معلومات عضو</b>\n\nدز اليوزر أو الآيدي:',
   a_msg: () => '📩 <b>رسالة لعضو</b>\n\nدز اليوزر أو الآيدي، وبعده بنفس الرسالة الكلام:\n<code>@user هلا، طلبك اكتمل</code>',
   a_ban: (d) => d.ban ? '🚫 <b>حظر عضو</b>\n\nدز اليوزر أو الآيدي، وإذا تريد السبب بعده:\n<code>@user غش بالإحالات</code>' : '✅ <b>فك حظر</b>\n\nدز اليوزر أو الآيدي:',
@@ -652,6 +655,13 @@ async function adminTyped(ctx, me, st, msg) {
       const r = await adm(ctx, 'coupons/create', { type: st.data.type, value: Number(value), maxUses: Number(uses) || 1, days: Number(days) || 0, code: code || '' });
       await clearState(ctx.c, ctx.from.id);
       await ctx.show(`🎟 <b>انعمل الكود</b>\n\n<code>${r.code}</code>\n${st.data.type === 'discount' ? `خصم ${fmt(value)}%` : `${fmt(value)} نقطة`} · ${fmt(Number(uses) || 1)} استخدام${Number(days) > 0 ? ` · ينتهي بعد ${days} يوم` : ''}${r.link ? `\n\n🔗 رابط مباشر:\n${r.link}` : ''}`, [[P('🎟 كود ثاني', 'acp'), ...ADM_BACK]]);
+      return true;
+    }
+    if (st.step === 'a_ord') {
+      await settleOrder(ctx, st.data.id, 'n', t.replace(/^#/, ''));
+      await clearState(ctx.c, ctx.from.id);
+      await audit(ctx.c, { telegramId: ctx.from.id, username: ctx.from.username, firstName: ctx.from.first_name }, 'orders/settle', { id: st.data.id, number: t });
+      await ctx.show('✅ انربط الطلب برقمه، والبوت يتابعه من هسه ويبلغ العضو لما يكمل.', [ADM_BACK]);
       return true;
     }
     if (st.step === 'a_find') { await clearState(ctx.c, ctx.from.id); await userCard(ctx, t); return true; }
@@ -751,7 +761,7 @@ async function route(ctx, me, data) {
       if (!st || st.step !== 'r_ok') return rashq(ctx);
       const r = await ctx.api('store/order', { service: st.data.service, link: st.data.link, quantity: st.data.quantity });
       await clearState(ctx.c, ctx.from.id);
-      return ctx.show(`🚀 <b>انطلب!</b>\nانخصمت ${fmt(r.cost)} نقطة. يوصلك إشعار لما يكمل.`, [[btn('📦 طلباتي', 'orders'), btn('⚡ طلب ثاني', 'rashq')], back()]);
+      return ctx.show(r.review ? `⏳ <b>طلبك قيد المراجعة</b>\nاللوحة تأخرت بالرد، والإدارة تتأكد منه. إذا ما وصل ترجعلك نقاطك (${fmt(r.cost)}) كاملة.` : `🚀 <b>انطلب!</b>\nانخصمت ${fmt(r.cost)} نقطة. يوصلك إشعار لما يكمل.`, [[btn('📦 طلباتي', 'orders'), btn('⚡ طلب ثاني', 'rashq')], back()]);
     }
     case 'fund': await clearState(ctx.c, ctx.from.id); return fundMenu(ctx);
     case 'fmake': return fundMake(ctx);
@@ -870,6 +880,20 @@ async function route(ctx, me, data) {
       return ctx.toast(`💰 رصيدك: ${fmt(me.user.points)} نقطة${L ? `\n${L.icon} المستوى ${L.name}${L.next ? `\nباقي ${fmt(L.next.need)} نقطة لـ${L.next.name}` : ''}` : ''}`, true);
     }
     // 🛠 admin panel
+    case 'oz': { // what to do with a stuck order (sent to the admins by store.js)
+      if (!me.isAdmin) return home(ctx, me);
+      if (a === 'n') return askAdmin(ctx, 'a_ord', { id: b });
+      const admin = { telegramId: ctx.from.id, username: ctx.from.username, firstName: ctx.from.first_name };
+      try {
+        if (a === 'r') {
+          const r = await handleAdmin(ctx, 'orders/refund', { id: b }, ctx.auth);
+          return ctx.show(`↩️ رجعت <b>${fmt(r.refund)}</b> نقطة للعضو.`, [ADM_BACK]);
+        }
+        await settleOrder(ctx, b, 'd');
+        await audit(ctx.c, admin, 'orders/settle', { id: b });
+        return ctx.show('✅ انحسب الطلب مكتمل ووصل إشعار للعضو.', [ADM_BACK]);
+      } catch (e) { return ctx.toast(e.message, true); }
+    }
     case 'adm': return me.isAdmin ? adminPanel(ctx, me) : home(ctx, me);
     case 'dev': return me.isAdmin ? devPanel(ctx, me) : home(ctx, me);
     case 'ap': return me.isAdmin ? askAdmin(ctx, 'a_pts', { sign: a === '-1' ? -1 : 1, q: b || null }) : home(ctx, me);

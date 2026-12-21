@@ -57,6 +57,18 @@ export async function openCampaigns(c, user, limit = 30) {
   return list.map((k) => ({ id: String(k._id), title: k.title, url: k.url, reward: k.rewardPerJoin, photo: '/photo/' + encodeURIComponent(k.chatId) }));
 }
 
+/** Ends a running campaign once and gives its owner back what's left. Returns the refund, or null. */
+export async function closeCampaign(c, k, extra = {}) {
+  const done = await c.campaigns.findOneAndUpdate({ _id: k._id, status: 'active' }, { $set: { status: 'canceled', updatedAt: new Date(), ...extra } }, { returnDocument: 'after' });
+  if (!done) return null;
+  const refund = round3(Math.max(0, done.remaining) * done.pricePerMember);
+  if (refund > 0) {
+    await c.campaigns.updateOne({ _id: k._id }, { $set: { refunded: refund } });
+    await addPoints(c, k.ownerId, refund, `استرجاع تمويل: ${k.title}`);
+  }
+  return refund;
+}
+
 export async function handleFund(x, path, body, user, s) {
   const { env, c } = x;
   const cfg = fundCfg(s);
@@ -100,14 +112,8 @@ export async function handleFund(x, path, body, user, s) {
     case 'fund/cancel': {
       const k = await c.campaigns.findOne({ _id: oid(body.id), ownerId: user.telegramId });
       if (!k) throw new ApiError('التمويل غير موجود', 404);
-      const r = await c.campaigns.updateOne({ _id: k._id, status: 'active' }, { $set: { status: 'canceled', updatedAt: new Date() } });
-      if (!r.modifiedCount) throw new ApiError('هذا التمويل مو شغال', 409);
-      const fresh = await c.campaigns.findOne({ _id: k._id });
-      const refund = round3(fresh.remaining * fresh.pricePerMember);
-      if (refund > 0) {
-        await c.campaigns.updateOne({ _id: k._id }, { $set: { refunded: refund } });
-        await addPoints(c, user.telegramId, refund, `استرجاع تمويل: ${k.title}`);
-      }
+      const refund = await closeCampaign(c, k);
+      if (refund == null) throw new ApiError('هذا التمويل مو شغال', 409);
       return { ok: true, refund };
     }
 
@@ -187,11 +193,7 @@ export async function handleFundAdmin(x, path, body) {
     // Admin stop: refund the owner what's left.
     const k = await c.campaigns.findOne({ _id: oid(body.id) });
     if (!k) throw new ApiError('غير موجود', 404);
-    const r = await c.campaigns.updateOne({ _id: k._id, status: 'active' }, { $set: { status: 'canceled', updatedAt: new Date() } });
-    if (r.modifiedCount) {
-      const refund = round3(k.remaining * k.pricePerMember);
-      if (refund > 0) { await c.campaigns.updateOne({ _id: k._id }, { $set: { refunded: refund } }); await addPoints(c, k.ownerId, refund, `استرجاع تمويل: ${k.title}`); }
-    }
+    await closeCampaign(c, k);
     return { ok: true };
   }
   throw new ApiError(`أمر غير معروف (${path})`, 404, 'NOT_FOUND');

@@ -112,7 +112,8 @@ export async function newCaptcha(c, telegramId) {
   return { question: `اضغط على ${pool[answer][1]}`, options: pool.map((p) => p[0]) };
 }
 
-// ---- Someone left a channel: take back the points of the tasks for that channel.
+// ---- Someone left a channel: take back the points of the tasks for that channel. The balance may go
+// below zero, so joining, spending the points and leaving again never pays twice.
 export async function onChatLeave(env, c, chat, userId) {
   await c.users.updateOne({ telegramId: userId }, { $set: { mfForcedOkAt: 0 } });
   // Few tasks exist, so match in code (old tasks may store '@Name' in any letter case).
@@ -129,7 +130,12 @@ export async function onChatLeave(env, c, chat, userId) {
     if (!r.modifiedCount) continue;
     const task = byId.get(String(ut.task));
     const reward = round3(ut.rewardPoints != null ? ut.rewardPoints : task ? task.rewardPoints : 0);
-    if (reward > 0) { await addPoints(c, userId, -reward, `مغادرة: ${task ? task.title : ''}`, { floorZero: true }); total += reward; }
+    if (reward > 0) { await addPoints(c, userId, -reward, `مغادرة: ${task ? task.title : ''}`); total += reward; }
   }
-  if (total > 0) await sendMessage(env, c, userId, `⚠️ غادرت <b>${escapeHtml(chat.title || '')}</b> فانخصمت <b>${round3(total)}</b> نقطة. ارجع اشترك وطالب بالمهمة من جديد.`);
+  if (total > 0) {
+    const u = await c.users.findOne({ telegramId: userId }, { projection: { spinPoints: 1 } });
+    const bal = round3(u ? u.spinPoints : 0);
+    await sendMessage(env, c, userId, `⚠️ غادرت <b>${escapeHtml(chat.title || '')}</b> فانخصمت <b>${round3(total)}</b> نقطة. ارجع اشترك وطالب بالمهمة من جديد.`
+      + (bal < 0 ? `\n\n🔻 رصيدك صار <b>${bal}</b> (بالسالب) لأن النقاط انصرفت.` : ''));
+  }
 }

@@ -8,7 +8,7 @@ import { periodStats, range } from './notify.js';
 // Asks the panel to cancel an order too (not every service allows it; errors are ignored).
 const panelCancel = (env, orderId, n) => panel(env, 'cancel', { orders: String(orderId) }, n || 1);
 import { handleFundAdmin } from './fund.js';
-import { applyRefund, syncRefunds } from './stars.js';
+import { applyRefund, syncStars } from './stars.js';
 import { couponView, createCoupon, grantVip, profitStats, vipMembers } from './money.js';
 import { audit, auditList, runBackup, testProof } from './extras.js';
 import { ticketsAdmin } from './tickets.js';
@@ -279,8 +279,8 @@ async function adminCall(x, path, body, auth, role) {
       return { ok: true };
     }
     case 'stars/sync': {
-      const n = await syncRefunds(x);
-      return { ok: true, fixed: n };
+      const r = await syncStars(x);
+      return { ok: true, fixed: r.refunded, credited: r.credited };
     }
 
     // ---------- rashq orders: give the points back by hand
@@ -289,8 +289,12 @@ async function adminCall(x, path, body, auth, role) {
       if (!o) throw new ApiError('الطلب غير موجود', 404);
       const left = round3(o.cost - (o.refunded || 0));
       if (left <= 0) throw new ApiError('نقاط هذا الطلب راجعة من قبل', 409);
+      const once = await c.orders.updateOne(
+        { _id: o._id, status: o.status, refunded: o.refunded ? o.refunded : { $in: [0, null] } },
+        { $set: { status: 'canceled', refunded: o.cost, refundedBy: me, updatedAt: t } },
+      );
+      if (!once.modifiedCount) throw new ApiError('الطلب تغيّر هسه، حدّث الصفحة وشوفه', 409);
       if (o.providerOrderId) await panelCancel(env, o.providerOrderId, o.panel).catch(() => {});
-      await c.orders.updateOne({ _id: o._id }, { $set: { status: 'canceled', refunded: o.cost, refundedBy: me, updatedAt: t } });
       await addPoints(c, o.telegramId, left, `استرجاع من الإدارة: ${o.serviceName}`);
       await sendMessage(env, c, o.telegramId, `↩️ رجعتلك <b>${left}</b> نقطة عن طلب <b>${escapeHtml(o.serviceName)}</b>.`);
       return { ok: true, refund: left };

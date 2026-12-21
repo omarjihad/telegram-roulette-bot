@@ -1,5 +1,5 @@
 // Mini App API for members. Every call is signed with Telegram initData.
-import { addPoints, displayName, getSettings, isAdmin, isVip, ms, now, oid, round3, upsertUser, vipBoost } from './db.js';
+import { fixedId, addPoints, displayName, getSettings, isAdmin, isVip, ms, now, oid, round3, upsertUser, vipBoost } from './db.js';
 import { chatUrl, missingForcedChats, newCaptcha, onNewUser, parseRefToken, qualifyReferral, refLink } from './logic.js';
 import { checkMember, userPhotoUrl } from './tg.js';
 import { handleStore } from './store.js';
@@ -156,7 +156,7 @@ export async function handleApi(x, path, body, auth) {
       const id = oid(body.id);
       const task = id && (await c.tasks.findOne({ _id: id, isActive: true }));
       if (!task || !TASK_TYPES.includes(task.taskType)) throw new ApiError('المهمة غير موجودة', 404, 'NOT_FOUND');
-      const prev = await c.usertasks.findOne({ telegramId: user.telegramId, task: task._id });
+      const prev = await c.usertasks.findOne({ telegramId: user.telegramId, task: task._id }, { sort: { isRevoked: 1 } });
       if (prev && !prev.isRevoked) throw new ApiError('أخذت نقاط هاي المهمة من قبل', 409, 'ALREADY');
 
       if (task.taskType === 'link') {
@@ -179,9 +179,9 @@ export async function handleApi(x, path, body, auth) {
         ok = r.modifiedCount > 0;
       } else {
         try {
-          await c.usertasks.insertOne({ user: user._id, task: task._id, telegramId: user.telegramId, claimedAt: t, lastVerifiedAt: t, isRevoked: false, revokedAt: null, rewardPoints: reward, createdAt: t, updatedAt: t });
+          await c.usertasks.insertOne({ _id: await fixedId(`task:${user.telegramId}:${task._id}`), user: user._id, task: task._id, telegramId: user.telegramId, claimedAt: t, lastVerifiedAt: t, isRevoked: false, revokedAt: null, rewardPoints: reward, createdAt: t, updatedAt: t });
           ok = true;
-        } catch { ok = false; } // unique (user, task): a second tap at the same moment
+        } catch { ok = false; } // same _id: a second tap at the same moment
       }
       if (!ok) throw new ApiError('أخذت نقاط هاي المهمة من قبل', 409, 'ALREADY');
       await addPoints(c, user.telegramId, reward, `مهمة: ${task.title}${reward > round3(task.rewardPoints) ? ' (👑 VIP)' : ''}`);

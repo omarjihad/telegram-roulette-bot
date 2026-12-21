@@ -24,9 +24,9 @@ export async function staffIds(env, c) {
 }
 
 /** Sends the same message to the owner and all admins. */
-export async function sendStaff(env, c, text) {
+export async function sendStaff(env, c, text, extra = {}) {
   const ids = await staffIds(env, c);
-  await Promise.all(ids.map((id) => sendMessage(env, c, id, text).catch(() => {})));
+  await Promise.all(ids.map((id) => sendMessage(env, c, id, text, extra).catch(() => {})));
 }
 
 /** Sends to the owner and admins if that kind is on. kind: users | refs | orders | fund | stars | reports */
